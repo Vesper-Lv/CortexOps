@@ -1,69 +1,34 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Entry point: Terminal prefetch + verify before Codex daily automation.
-# Usage:
-#   ./scripts/codex-daily-prefetch.sh [YYYY-MM-DD]
-#   ./scripts/codex-daily-prefetch.sh --ab [YYYY-MM-DD]   # also prints A/B steps
-
+# Prefetch once, then verify the same date/data root. --ab only prints operator guidance.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT"
-
+ARGS=()
+VERIFY_ARGS=()
+DATE="$(TZ=Asia/Shanghai date +%Y-%m-%d)"
 AB_MODE=0
-DATE=""
-
-for arg in "$@"; do
-  case "$arg" in
-    --ab) AB_MODE=1 ;;
-    *) DATE="$arg" ;;
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --ab) AB_MODE=1; shift ;;
+    --data-root)
+      [[ $# -ge 2 ]] || { echo "missing --data-root value" >&2; exit 2; }
+      ARGS+=("$1" "$2"); VERIFY_ARGS+=("$1" "$2"); shift 2 ;;
+    --historical|--force-retry) ARGS+=("$1"); shift ;;
+    --*) echo "unknown argument: $1" >&2; exit 2 ;;
+    *) DATE="$1"; shift ;;
   esac
 done
-
-if [[ -z "$DATE" ]]; then
-  DATE="$(TZ=Asia/Shanghai date +%Y-%m-%d)"
+# Bash 3.2 + nounset cannot expand an empty array directly.
+if [[ ${#ARGS[@]} -gt 0 ]]; then
+  "$ROOT/scripts/ai-pm-ingest-prefetch.sh" "$DATE" "${ARGS[@]}"
+else
+  "$ROOT/scripts/ai-pm-ingest-prefetch.sh" "$DATE"
 fi
-
-echo "== CortexOps daily prefetch (Terminal) =="
-echo "date: ${DATE}"
-echo ""
-
-chmod +x scripts/ai-pm-ingest-prefetch.sh
-./scripts/ai-pm-ingest-prefetch.sh "$DATE"
-
-python3 scripts/verify-daily-ingest.py "$DATE"
-
-MANIFEST="state/daily/active/${DATE}-ingest-manifest.json"
-ITEMS=$(python3 - "$MANIFEST" <<'PY'
-import json, sys
-print(json.load(open(sys.argv[1])).get("sources", {}).get("aihot", {}).get("item_count", 0))
-PY
-)
-
-echo ""
-echo "== Ready for Codex =="
-echo "Manifest: ${MANIFEST} (ready=true, aihot_items=${ITEMS})"
-echo ""
-echo "Next:"
-echo "  1. ./scripts/codex-daily-run.sh ${DATE}"
-echo "  2. Or run Codex with prompts/daily-ai-pm.md from the repository root"
-echo "  3. Codex must NOT curl AIhot; it reads state/daily/active/${DATE}-aihot-raw.json only"
-echo ""
-
+if [[ ${#VERIFY_ARGS[@]} -gt 0 ]]; then
+  python3 "$ROOT/scripts/verify-daily-ingest.py" "$DATE" "${VERIFY_ARGS[@]}"
+else
+  python3 "$ROOT/scripts/verify-daily-ingest.py" "$DATE"
+fi
 if [[ "$AB_MODE" -eq 1 ]]; then
-  echo "== A/B test (same prefetch, two Codex runs) =="
-  echo "Run A (default output paths):"
-  echo "  - state/daily/active/${DATE}-links.jsonl"
-  echo "  - state/daily/active/${DATE}-report.md"
-  echo ""
-  echo "Before run B, snapshot A:"
-  echo "  cp state/daily/active/${DATE}-links.jsonl state/daily/backups/2026-07-18-ab-test/${DATE}-links.a.jsonl"
-  echo "  cp state/daily/active/${DATE}-report.md state/daily/backups/2026-07-18-ab-test/${DATE}-report.a.md"
-  echo ""
-  echo "Run B (change model in Codex automation settings if needed), then snapshot:"
-  echo "  cp state/daily/active/${DATE}-links.jsonl state/daily/backups/2026-07-18-ab-test/${DATE}-links.b.jsonl"
-  echo "  cp state/daily/active/${DATE}-report.md state/daily/backups/2026-07-18-ab-test/${DATE}-report.b.md"
-  echo ""
-  echo "Compare:"
-  echo "  python3 scripts/compare-daily-links.py state/daily/backups/2026-07-18-ab-test/${DATE}-links.a.jsonl state/daily/backups/2026-07-18-ab-test/${DATE}-links.b.jsonl"
-  echo ""
+  echo "A/B: preserve the first links/report outside active before requesting another generation."
 fi
