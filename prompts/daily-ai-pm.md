@@ -44,10 +44,11 @@ Phase 0 — Ingest 门禁（必须先于任何采集/写入）：
 2. strict 模式下 **禁止**在 Codex / Cursor sandbox 内 curl、fetch 或 Web 访问任何外网 URL，包括但不限于 AIhot、GitHub、arXiv、官网、Trending；不得 Web fallback 凑 longlist。
 
 Phase 1 — 从 Terminal prefetch raw 映射（禁止 sandbox curl）：
-1. 读取 state/daily/active/YYYY-MM-DD-ingest-manifest.json 与 state/daily/active/YYYY-MM-DD-aihot-raw.json（manifest 已验证）。
+1. 读取 state/daily/active/YYYY-MM-DD-ingest-manifest.json。优先读取已由共享适配器生成的 state/daily/active/YYYY-MM-DD-aihot-items.json（规范化 items）；state/daily/active/YYYY-MM-DD-aihot-raw.json 是原始响应，只读保留供审计。旧日期没有规范化文件时，仅允许使用旧版 raw.items[]；新版 v1 或历史日报结构必须先经适配器，不猜测字段。
+   - 回补时披露报告日期、实际生成时间、historical_digest/local_replay 恢复方式和缺源；不得假称当时运行或生成用户行为。
 2. AIhot 映射 — 对 raw.items[] 逐条映射（见 docs/aihot-api.md）：
    - aihot_id ← item.id
-   - source_url ← https://aihot.virxact.com/items/{item.id}
+   - source_url ← item.source_url（来自上游 links.aihot；旧数据可保留原站链接）
    - original_url ← item.url
    - title ← item.title
    - published_at ← item.publishedAt（ISO8601；缺失则 null）

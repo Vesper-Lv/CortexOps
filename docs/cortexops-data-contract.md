@@ -106,3 +106,14 @@ display_summary
 ```
 
 如果代码与本文冲突，以本文为目标契约，随后修正代码。
+
+
+## 2026-12 daily recovery extension
+
+Runtime jobs live in state/daily/jobs/YYYY-MM-DD.json (schema_version=1); model state is state/daily/runtime.json. Web controls are command files under state/daily/control/, consumed by the worker. Historical enqueue is restricted to 2026-11-30..2026-12-13 inclusive. Source readiness, report publication and Web import are separate states. AIhot is required; missing supplements remain explicit pending repairs.
+
+The job's published revision and links/report SHA-256 values are committed last. Importers must skip a managed pair whose bytes do not match its published marker; older pairs without job metadata remain supported. Report and source JSON must preserve business date separately from generated/imported timestamps. Stable IDs protect repeated imports; human priority, reading state and final routing remain user-owned.
+
+Original AIhot raw remains unmodified. A separate YYYY-MM-DD-aihot-items.json contains normalized items for generation. Isolated replay must not update live memory/pools. All historical-reconstruction and missing-source notes must remain visible in the UI by date.
+
+Truthful usage ledger: state/usage/events.jsonl records event_id, action, report_date, entity_type/entity_id, occurred_at, recorded_at, origin (observed/historical_backfill), and evidence. Viewing is distinct from reading. Historical backfill requires evidence; present retrospective actions retain actual current action times. No generated human events.

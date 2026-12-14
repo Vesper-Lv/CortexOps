@@ -101,11 +101,11 @@ Rules:
 - AIhot is a discovery feed, not a final proof source. P0 / P1 items should
   still be checked against the original source URL when possible.
 - AIhot API contract (daily radar, execute in order):
-  1. Primary: `GET /api/public/items?mode=selected&since=<last_run_finished_at>&take=50`.
+  1. Primary: `GET https://aihot.news/api/v1/items?mode=selected&window=24h&limit=50` (compressed; page via page.nextCursor).
      Do not use `/api/public/daily/{UTC-date}` counts to validate selected counts.
      For AIhot items, set `display_summary` equal to the API summary verbatim.
   2. If `selected.count < 12`, expand with **new** `canonical_key` values only:
-     a. AIhot supplement: Shanghai-day `/daily` or `since` widened to 36–48h;
+     a. AIhot supplement: Shanghai-day `/api/v1/dailies/{date}` or a disclosed wider v1 window;
         exclude keys already in yesterday's `state/daily/active/*-links.jsonl`.
      b. Primary-source supplements: GitHub changelog/release, Anthropic/OpenAI
         official posts, arXiv.
