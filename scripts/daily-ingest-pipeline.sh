@@ -1,85 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
-# Unified daily pipeline: Terminal prefetch → verify → signal → trigger runners.
-#
-# Usage:
-#   RUNNER=cursor ./scripts/daily-ingest-pipeline.sh     # prefetch + Cursor webhook
-#   RUNNER=codex  ./scripts/daily-ingest-pipeline.sh     # prefetch + codex exec
-#   RUNNER=both   ./scripts/daily-ingest-pipeline.sh     # prefetch + both (A/B)
-#   RUNNER=none   ./scripts/daily-ingest-pipeline.sh     # prefetch only
-#
-# Schedule via launchd at 09:00 and RunAtLoad (see install-daily-launchd.sh).
-
+# Shared worker owns collection. Cursor is an explicit legacy external trigger.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT"
-
 DATE="${1:-$(TZ=Asia/Shanghai date +%Y-%m-%d)}"
-RUNNER="${RUNNER:-both}"
-
-chmod +x scripts/codex-daily-prefetch.sh scripts/ai-pm-ingest-prefetch.sh
-
-echo "== daily-ingest-pipeline: date=${DATE} runner=${RUNNER} =="
-
-# Compute since to match the formal AIhot request shape
-if since=$(date -u -v-24H +%Y-%m-%dT%H:%M:%SZ 2>/dev/null); then
-  :
-else
-  since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-fi
-
-_deadline=$((SECONDS + 300))
-echo "[$(date '+%F %T')] waiting for network readiness (max 300s)"
-while true; do
-  if curl -sS -m 10 -o /dev/null -w "%{http_code}" \
-      -H "User-Agent: Mozilla/5.0" \
-      "https://aihot.virxact.com/api/public/items?mode=selected&since=${since}&take=1" \
-      | grep -qE '^[23]'; then
-    echo "[$(date '+%F %T')] network ready"
-    break
-  fi
-  if (( SECONDS >= _deadline )); then
-    echo "[$(date '+%F %T')] network ready-timeout; continuing anyway" >&2
-    break
-  fi
-  sleep 10
-done
-
-if ! ./scripts/codex-daily-prefetch.sh "$DATE"; then
-  echo "FAIL: prefetch/verify" >&2
-  exit 1
-fi
-
-SIGNAL="state/daily/active/${DATE}-ingest-ready.signal"
-cat >"$SIGNAL" <<EOF
-date=${DATE}
-ready=true
-prefetch_host=terminal
-triggered_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-runner=${RUNNER}
-EOF
-echo "signal: ${SIGNAL}"
-
+if [[ $# -gt 1 ]]; then echo "usage: $0 [YYYY-MM-DD]" >&2; exit 2; fi
+RUNNER="${RUNNER:-codex}"
+ARGS=(--data-root "${CORTEXOPS_DATA_ROOT:-$ROOT}")
+if [[ -n "${CORTEXOPS_WORKBENCH_ROOT:-}" ]]; then ARGS+=(--workbench-root "$CORTEXOPS_WORKBENCH_ROOT"); fi
+if [[ -n "${CORTEXOPS_DATABASE:-}" ]]; then ARGS+=(--database "$CORTEXOPS_DATABASE"); fi
 case "$RUNNER" in
-  cursor)
-    ./scripts/cursor-trigger-daily.sh "$DATE"
-    ;;
   codex)
-    SKIP_CODEX=0 ./scripts/codex-daily-run.sh "$DATE"
-    ;;
-  both)
-    ./scripts/cursor-trigger-daily.sh "$DATE" || echo "WARN: Cursor webhook failed (see above)"
-    SKIP_CODEX=0 ./scripts/codex-daily-run.sh "$DATE" || echo "WARN: codex exec failed (see log)"
+    ARGS+=(run --date "$DATE")
+    if [[ "${SKIP_CODEX:-0}" == "1" ]]; then ARGS+=(--source-only); fi
+    exec python3 "$ROOT/scripts/daily-jobs.py" "${ARGS[@]}"
     ;;
   none)
-    echo "Prefetch only. Trigger manually:"
-    echo "  RUNNER=cursor ./scripts/daily-ingest-pipeline.sh ${DATE}"
-    echo "  RUNNER=codex  ./scripts/daily-ingest-pipeline.sh ${DATE}"
+    exec python3 "$ROOT/scripts/daily-jobs.py" "${ARGS[@]}" run --date "$DATE" --source-only
     ;;
-  *)
-    echo "Unknown RUNNER=${RUNNER} (cursor|codex|both|none)" >&2
+  cursor)
+    if [[ "${CORTEXOPS_DATA_ROOT:-$ROOT}" != "$ROOT" ]]; then
+      echo "Cursor legacy trigger requires data root = checkout root" >&2; exit 2
+    fi
+    python3 "$ROOT/scripts/daily-jobs.py" "${ARGS[@]}" run --date "$DATE" --source-only
+    echo "Cursor trigger is external; worker does not claim report publication or import." >&2
+    exec "$ROOT/scripts/cursor-trigger-daily.sh" "$DATE"
+    ;;
+  both)
+    echo "RUNNER=both cannot safely share daily output files. Choose codex or cursor explicitly." >&2
     exit 2
     ;;
+  *) echo "Unknown RUNNER=$RUNNER (codex|cursor|none)" >&2; exit 2 ;;
 esac
-
-echo "== pipeline done =="

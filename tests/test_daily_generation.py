@@ -1,0 +1,148 @@
+import json
+from pathlib import Path
+import sys
+import unittest
+from types import SimpleNamespace
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from lib import daily_jobs as jobs
+from lib import daily_sources as sources
+import test_daily_jobs as fixtures
+DATE = fixtures.DATE
+try:
+    from lib import daily_generation as gen
+except ImportError:
+    gen = None
+
+class FakeRuntime:
+    def __init__(self, hook=None):
+        self.hook = hook
+        self.calls = 0
+        self.kind = None
+    def ensure(self):
+        return True
+    def read(self):
+        return {"active": {"model": "pinned"}}
+    def arguments(self, config, workspace, sandbox="workspace-write"):
+        self.stage = Path(workspace)
+        return ["fake-codex"]
+    def run(self, args, **options):
+        self.calls += 1
+        if self.hook:
+            return self.hook(self.stage, options)
+        facts = json.loads((self.stage / "facts.json").read_text())
+        annotation = {"date": DATE, "directions": {name: "消息源提供了供人工判断的线索。" for name in gen.LABELS}, "items": []}
+        for fact in facts:
+            annotation["items"].append({"key": fact["canonical_key"], "priority": "P1", "reading_pack_status": "selected", "suggested_pool": "engineering", "duplicate_status": "new", "novelty_reason": "", "practice_fit": "medium", "reason": "适合进一步验证。", "priority_rationale": "消息源有明确产品线索。", "pool_rationale": "与工程实践相关。", "content_tags": ["agent"], "read_reason": "了解来源事实。", "focus_direction": "观察证据边界。", "codex_summary": "需人工验证。"})
+        sources.write_json(self.stage / "annotations.json", annotation)
+        return SimpleNamespace(returncode=0, stdout="done", stderr="")
+    def failure(self, kind):
+        self.kind = kind
+
+class GenerationTests(unittest.TestCase):
+    worker = fixtures.RecoveryTests.worker
+    raw = fixtures.RecoveryTests.raw
+    def setUp(self):
+        fixtures.RecoveryTests.setUp(self)
+        self.assertIsNotNone(gen, "validated isolated generation must exist")
+    def tearDown(self):
+        fixtures.RecoveryTests.tearDown(self)
+    def instance(self, runtime=None, importer=None):
+        self.raw()
+        w = self.worker(runtime=runtime or FakeRuntime(), importer=importer)
+        w.enqueue(DATE)
+        return w
+    def receipt(self, job):
+        return {"date": job["date"], **{k: job["report"][k] for k in ("revision", "links_sha256", "report_sha256")}, "errors": [], "importedSignals": 1}
+    def test_publishes_facts_before_marker_and_import_ack_then_reuses(self):
+        w = self.instance(importer=self.receipt)
+        w.recover(day=DATE, report_only=True)
+        job = w.load(DATE)
+        self.assertEqual(job["report"]["status"], "published")
+        self.assertEqual(job["import"]["status"], "ok")
+        link = json.loads((w.daily / "active" / (DATE + "-links.jsonl")).read_text())
+        self.assertEqual(link["display_summary"], "原文摘要\n保留所有事实")
+        self.assertEqual(link["human_status"], "pending")
+        self.assertEqual(link["id"], DATE + "-" + sources.digest(link["canonical_key"].encode())[:16])
+        before = job["report"]
+        w.recover(day=DATE, report_only=True)
+        self.assertEqual(w.runtime.calls, 1)
+        self.assertEqual(before, w.load(DATE)["report"])
+    def test_legacy_outputs_are_versioned_and_ids_retained(self):
+        w = self.instance()
+        active = w.daily / "active"
+        old = {"id": "legacy-stable-id", "date": DATE, "original_url": "https://example.com/agent", "canonical_key": "https://example.com/agent"}
+        (active / (DATE + "-links.jsonl")).write_text(json.dumps(old) + "\n")
+        (active / (DATE + "-report.md")).write_text("legacy report")
+        w.recover(day=DATE, report_only=True)
+        published = json.loads((active / (DATE + "-links.jsonl")).read_text())
+        self.assertEqual(published["id"], "legacy-stable-id")
+        copies = list((w.daily / "revisions" / DATE).glob("*/report.md"))
+        self.assertEqual(len(copies), 1)
+        self.assertEqual(copies[0].read_text(), "legacy report")
+    def test_success_exit_with_no_annotation_is_failure_and_stage_cleaned(self):
+        rt = FakeRuntime(lambda *_: SimpleNamespace(returncode=0, stdout="done", stderr=""))
+        w = self.instance(runtime=rt)
+        w.recover(day=DATE, report_only=True)
+        self.assertEqual(w.load(DATE)["report"]["status"], "failed")
+        self.assertFalse((w.daily / "active" / (DATE + "-links.jsonl")).exists())
+        self.assertFalse(rt.stage.exists())
+        self.assertTrue(list((w.daily / "diagnostics" / DATE).glob("*.json")))
+    def test_source_mutation_during_generation_cannot_publish(self):
+        rt = FakeRuntime()
+        real_run = rt.run
+        def mutate(args, **kwargs):
+            out = real_run(args, **kwargs)
+            active = self.root / "state/daily/active"
+            with (active / (DATE + "-aihot-raw.json")).open("ab") as stream:
+                stream.write(b" ")
+            return out
+        rt.run = mutate
+        w = self.instance(runtime=rt)
+        w.recover(day=DATE, report_only=True)
+        self.assertEqual(w.load(DATE)["report"]["status"], "failed")
+        self.assertFalse((w.daily / "active" / (DATE + "-report.md")).exists())
+    def test_stage_has_only_target_raw_prior_seven_days_and_isolated_pools(self):
+        def check(stage, options):
+            names = [p.name for p in (stage / "state/daily/active").glob("*")]
+            self.assertFalse(any(n.startswith("2026-11-24") for n in names))
+            self.assertFalse(any(n.startswith("2026-12-03") for n in names))
+            self.assertIn("2026-11-26-links.jsonl", names)
+            self.assertFalse((stage / "pools/product-inspiration.jsonl").read_text())
+            self.assertIn("prompts/daily-ai-pm.md", options["input"])
+            self.assertIn(DATE, options["input"])
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        w = self.instance(runtime=FakeRuntime(check))
+        for day in ("2026-11-24", "2026-11-26", "2026-12-03"):
+            (w.daily / "active" / (day + "-links.jsonl")).write_text(json.dumps({"date": day, "id": day}) + "\n")
+        pools = self.root / "pools"
+        pools.mkdir()
+        (pools / "product-inspiration.jsonl").write_text("PRODUCTION HUMAN DECISIONS")
+        w.recover(day=DATE, report_only=True)
+    def test_import_false_receipt_stays_failed(self):
+        w = self.instance(importer=lambda job: {**self.receipt(job), "links_sha256": "wrong"})
+        w.recover(day=DATE, report_only=True)
+        self.assertEqual(w.load(DATE)["import"]["status"], "failed")
+    def test_model_output_cannot_change_facts_or_human_state(self):
+        w = self.instance()
+        facts = gen.trusted_facts(self.root, DATE, sources.verify(self.root, DATE))
+        annotations = {"date": DATE, "directions": {n: "判断" for n in gen.LABELS}, "items": [{"key": facts[0]["canonical_key"], "human_status": "confirmed"}]}
+        with self.assertRaises(gen.GenerationError):
+            gen.merge_annotations(facts, annotations, DATE)
+
+    def test_supplement_repair_creates_revision_and_retains_original_id(self):
+        self.raw(supplement=False)
+        w = self.worker(runtime=FakeRuntime())
+        w.enqueue(DATE)
+        w.recover(day=DATE, report_only=True)
+        first = w.load(DATE)
+        old_links = (w.daily / "active" / (DATE + "-links.jsonl")).read_bytes()
+        self.raw(supplement=True)
+        w.recover(day=DATE, report_only=True)
+        second = w.load(DATE)
+        self.assertEqual(second["report"]["revision"], first["report"]["revision"] + 1)
+        self.assertNotEqual(second["report"]["source_fingerprint"], first["report"]["source_fingerprint"])
+        self.assertEqual(json.loads(old_links)["id"], json.loads((w.daily / "active" / (DATE + "-links.jsonl")).read_bytes())["id"])
+        self.assertEqual(len(list((w.daily / "revisions" / DATE).glob("*/links.jsonl"))), 1)
+
+if __name__ == "__main__":
+    unittest.main()

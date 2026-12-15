@@ -1,0 +1,327 @@
+"""Stage model judgments; render immutable source facts and publish marker last.
+
+The execution override asks for compact annotations instead of asking a model to
+copy long source summaries. The canonical daily prompt still owns selection and
+judgment policy. Pools and memory in the stage are isolated and never published;
+this recovery worker does not manufacture human decisions or usage events.
+"""
+from __future__ import annotations
+
+from datetime import timedelta
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+import uuid
+import xml.etree.ElementTree as ET
+
+from . import daily_sources as src
+from .daily_jobs import fingerprint
+from .daily_runtime import classify_failure, clean_env
+
+LABELS = ("行业信号", "工程信号", "研究信号", "工作流信号", "风险提示")
+TAGS = {"agent", "RAG", "eval", "AI coding", "multimodal", "workflow", "memory", "infra", "developer tool", "productivity", "research", "consumer AI", "enterprise AI", "security", "data", "UX", "business model", "2B", "B2B", "AI PM", "Vibe Coding", "product validation", "prototype", "ROI", "integration", "collaboration", "interview story", "LLM", "Product", "Development"}
+ANNOTATIONS = {"key", "priority", "reading_pack_status", "suggested_pool", "duplicate_status", "novelty_reason", "practice_fit", "reason", "priority_rationale", "pool_rationale", "content_tags", "read_reason", "focus_direction", "codex_summary"}
+TEXT_FIELDS = ANNOTATIONS - {"key", "priority", "reading_pack_status", "suggested_pool", "duplicate_status", "content_tags"}
+POOLS = ("product-inspiration", "demo-replication", "knowledge-gap", "personal-work", "paper-candidates", "archive")
+
+
+class GenerationError(Exception):
+    def __init__(self, kind):
+        super().__init__(kind)
+        self.kind = kind
+
+
+def canonical(url):
+    value = urlsplit(url)
+    host = (value.hostname or "").lower()
+    path = value.path.rstrip("/") or "/"
+    if host == "github.com" and len(path.strip("/").split("/")) == 2:
+        return path.strip("/").lower().removesuffix(".git")
+    if host in {"arxiv.org", "export.arxiv.org"} and path.startswith("/abs/"):
+        return "arxiv:" + re.sub(r"v\d+$", "", path[5:])
+    query = sorted((k, v) for k, v in parse_qsl(value.query, keep_blank_values=True)
+                   if not k.lower().startswith("utm_") and k.lower() not in {"fbclid", "gclid"})
+    return urlunsplit((value.scheme.lower(), value.netloc.lower(), path, urlencode(query), ""))
+
+
+def read_jsonl(path):
+    path = Path(path)
+    if not path.exists():
+        return []
+    try:
+        rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    except (ValueError, UnicodeError) as exc:
+        raise GenerationError("invalid_previous_jsonl") from exc
+    if any(not isinstance(row, dict) for row in rows):
+        raise GenerationError("invalid_previous_jsonl")
+    return rows
+
+
+def trusted_facts(root, day, states):
+    root = Path(root)
+    facts = []
+    for name in src.NAMES:
+        if states[name]["status"] != "ok":
+            continue
+        body = (root / states[name]["path"]).read_bytes()
+        if src.digest(body) != states[name]["sha256"]:
+            raise GenerationError("source_changed")
+        if name == "aihot":
+            raw_items = src.aihot_items(json.loads(body), day)
+            for item in raw_items:
+                facts.append({"title": item["title"], "original_url": item["url"], "source_url": item["source_url"],
+                              "source_origin": "aggregator", "source_role": "daily_discovery", "source_name": item.get("source") or "AIhot",
+                              "source_mix_note": "", "aihot_id": item["id"], "aihot_summary": item["summary"],
+                              "aihot_summary_status": "verified", "discovery_summary": "", "display_summary": item["summary"],
+                              "published_at": item.get("publishedAt"), "summary_origin": item.get("summary_origin", states[name].get("fetch_mode", "local_replay")),
+                              "source_name_key": name, "raw_sha256": states[name]["sha256"]})
+        elif name == "github":
+            for item in json.loads(body)["items"]:
+                summary = item.get("description") or ""
+                facts.append({"title": item["full_name"], "original_url": item["html_url"], "source_url": item["html_url"],
+                              "source_origin": "primary", "source_role": "supplemental", "source_name": "GitHub",
+                              "source_mix_note": "github_search_supplement", "aihot_id": None, "aihot_summary": "",
+                              "aihot_summary_status": "not_applicable", "discovery_summary": summary, "display_summary": summary,
+                              "published_at": item.get("published_at") or item.get("pushed_at"),
+                              "source_name_key": name, "raw_sha256": states[name]["sha256"]})
+        else:
+            ns = "{http://www.w3.org/2005/Atom}"
+            for item in ET.fromstring(body).findall(ns + "entry"):
+                url = (item.findtext(ns + "id") or "").replace("http://", "https://", 1)
+                summary = item.findtext(ns + "summary") or ""
+                facts.append({"title": " ".join((item.findtext(ns + "title") or "").split()), "original_url": url,
+                              "source_url": url, "source_origin": "primary", "source_role": "supplemental", "source_name": "arXiv",
+                              "source_mix_note": "arxiv_export_supplement", "aihot_id": None, "aihot_summary": "",
+                              "aihot_summary_status": "not_applicable", "discovery_summary": summary, "display_summary": summary,
+                              "published_at": item.findtext(ns + "published"), "source_name_key": name,
+                              "raw_sha256": states[name]["sha256"]})
+    prior = read_jsonl(root / "state/daily/active" / (day + "-links.jsonl"))
+    ids = {}
+    for row in prior:
+        if row.get("id") and row.get("date") == day:
+            if row.get("canonical_key"):
+                ids[row["canonical_key"]] = row["id"]
+            if isinstance(row.get("original_url"), str):
+                ids[canonical(row["original_url"])] = row["id"]
+    merged = {}
+    for fact in facts:
+        key = canonical(fact["original_url"])
+        evidence = dict(fact)
+        if key in merged:
+            merged[key]["source_evidence"].append(evidence)
+            continue
+        fact.update(id=ids.get(key) or day + "-" + src.digest(key.encode())[:16], date=day, canonical_key=key,
+                    source_evidence=[evidence])
+        merged[key] = fact
+    result = list(merged.values())
+    if not result or len({r["id"] for r in result}) != len(result):
+        raise GenerationError("empty_or_duplicate_ids")
+    return result
+
+
+def merge_annotations(facts, annotations, day):
+    if not isinstance(annotations, dict) or set(annotations) != {"date", "directions", "items"} or annotations["date"] != day:
+        raise GenerationError("annotation_date_or_schema")
+    directions = annotations["directions"]
+    if (not isinstance(directions, dict) or set(directions) != set(LABELS)
+            or any(not isinstance(v, str) or not v.strip() or any(w in v for w in ("今天", "今日", "昨天")) for v in directions.values())):
+        raise GenerationError("required_direction_labels")
+    values = annotations["items"]
+    if not isinstance(values, list) or any(not isinstance(row, dict) or set(row) != ANNOTATIONS for row in values):
+        raise GenerationError("annotation_fields")
+    if len(values) != len(facts) or len({r["key"] for r in values}) != len(facts):
+        raise GenerationError("annotation_coverage")
+    by_key = {r["key"]: r for r in values}
+    if set(by_key) != {r["canonical_key"] for r in facts}:
+        raise GenerationError("annotation_source_provenance")
+    result = []
+    for fact in facts:
+        row = dict(by_key[fact["canonical_key"]])
+        row.pop("key")
+        if (row["priority"] not in {"P0", "P1", "P2", "archive", "drop"}
+                or row["reading_pack_status"] not in {"selected", "candidate", "not_selected"}
+                or row["suggested_pool"] not in {"product", "engineering", "paper", "archive", "drop"}
+                or row["duplicate_status"] not in {"new", "duplicate_7d", "duplicate_suppressed", "material_update", "carry_over"}):
+            raise GenerationError("annotation_enums")
+        for key in TEXT_FIELDS:
+            if not isinstance(row[key], str) or any(word in row[key] for word in ("今天", "今日", "昨天")):
+                raise GenerationError("annotation_text")
+        tags = row["content_tags"]
+        if not isinstance(tags, list) or not 1 <= len(tags) <= 2 or any(t not in TAGS for t in tags):
+            raise GenerationError("annotation_tags")
+        if not row["reason"].strip() or not row["practice_fit"].strip():
+            raise GenerationError("annotation_judgment")
+        if row["reading_pack_status"] == "selected":
+            if (row["priority"] not in {"P0", "P1"} or row["duplicate_status"] in {"duplicate_7d", "duplicate_suppressed"}
+                    or any(not row[k].strip() for k in ("priority_rationale", "pool_rationale", "read_reason", "focus_direction"))):
+                raise GenerationError("selected_rationales")
+        if row["duplicate_status"] in {"material_update", "carry_over"} and not row["novelty_reason"].strip():
+            raise GenerationError("duplicate_rationale")
+        result.append({**fact, **row, "human_status": "pending", "final_pool": row["suggested_pool"]})
+    return result
+
+
+def _stage(worker, day, states, folder, facts):
+    for relative in ("prompts/daily-ai-pm.md", "docs/source-policy.md", "docs/ingestion-normalization.md", "docs/focus-policy.md",
+                     "docs/aihot-api.md", "docs/supplemental-prefetch-api.md", "scripts/verify-daily-ingest.py", "scripts/lib/daily_sources.py"):
+        origin = worker.code / relative
+        target = folder / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(origin, target)
+    active = folder / "state/daily/active"
+    active.mkdir(parents=True, exist_ok=True)
+    for name, state in states.items():
+        if state["status"] == "ok":
+            shutil.copyfile(worker.root / state["path"], active / Path(state["path"]).name)
+    raw = json.loads((active / (day + "-aihot-raw.json")).read_bytes())
+    src.write_json(active / (day + "-aihot-items.json"), {"date": day, "items": src.aihot_items(raw, day), "raw_sha256": states["aihot"]["sha256"]})
+    src.write_json(active / (day + "-ingest-manifest.json"), {"date": day, "ready": True, "prefetch_host": "terminal", "sources": states})
+    start = src.parse_date(day) - timedelta(days=7)
+    memory = []
+    for offset in range(7):
+        previous = (start + timedelta(days=offset)).isoformat()
+        for suffix in ("links.jsonl", "report.md"):
+            origin = worker.daily / "active" / (previous + "-" + suffix)
+            if origin.is_file():
+                shutil.copyfile(origin, active / origin.name)
+        memory.extend(read_jsonl(worker.daily / "active" / (previous + "-links.jsonl")))
+    memory += [row for row in read_jsonl(worker.root / "state/memory/ai-pm-7d.jsonl")
+               if isinstance(row.get("date"), str) and start.isoformat() <= row["date"] < day]
+    memory_path = folder / "state/memory/ai-pm-7d.jsonl"
+    src.atomic_write(memory_path, b"".join((json.dumps(r, ensure_ascii=False) + "\n").encode() for r in memory))
+    for name in POOLS:
+        src.atomic_write(folder / "pools" / (name + ".jsonl"), b"")
+    src.atomic_write(folder / "state/daily/.ingest-mode", b"strict\n")
+    src.write_json(folder / "facts.json", facts)
+
+
+def _prompt(day):
+    return f"""本次报告日期只能是 {day}，不使用系统运行日替换。禁止网络、Web、curl/fetch，禁止读取此隔离工作目录以外的文件。
+先完整读取 prompts/daily-ai-pm.md 与其中引用的三份 policy 文档，依照其来源、去重、注意力、选择、五段判断规则评估 facts.json。
+执行格式覆盖：只写 annotations.json，不复制事实摘要、不写 links/report、不修改池或人工状态；worker 将原样保留所有可信事实并确定性渲染日报。
+本覆盖仅改变输出载体，选择/判断规则保持 canonical prompt。state/memory 和此前七天日报仅用于判断重复。
+输出唯一 JSON 对象 {{"date":"{day}","directions":{{"行业信号":"完整判断段落","工程信号":"完整判断段落","研究信号":"完整判断段落","工作流信号":"完整判断段落","风险提示":"完整判断段落"}},"items":[...]}}。
+items 必须覆盖 facts.json 中每个 canonical_key 且一条一次。每条必须恰好包含：
+key(canonical_key), priority(P0/P1/P2/archive/drop), reading_pack_status(selected/candidate/not_selected), suggested_pool(product/engineering/paper/archive/drop), duplicate_status(new/duplicate_7d/duplicate_suppressed/material_update/carry_over), novelty_reason, practice_fit, reason, priority_rationale, pool_rationale, content_tags(词表1-2个), read_reason, focus_direction, codex_summary。
+所有非枚举文字字段为字符串。selected 只允许 P0/P1，四个阅读/分类原因均非空；duplicate_7d/duplicate_suppressed 不入选。material_update/carry_over 必须解释 novelty_reason。
+完整保留 longlist；克制选择阅读包，缺少深度证据不选 P0。只能依据已有事实，不能假称访问/验证过原网站；未证实的推断明确写成待验证判断。不得生成任何用户阅读、确认、完成行为。
+五段判断与自写行禁用“今天/今日/昨天”；摘要中的相对日期由 worker 原样保留。完成前确认 annotations.json 非空、date 精确为 {day}、每个 key 都来自 facts.json。
+"""
+
+
+def render(day, generated_at, mode, states, links, directions):
+    missing = [name for name, state in states.items() if state["status"] != "ok"]
+    excluded = sum(r["duplicate_status"] in {"duplicate_7d", "duplicate_suppressed"} for r in links)
+    status = f"ingest_mode=strict; manifest_ready=true; prefetch_host=terminal; aihot_items={states['aihot']['item_count']}; arxiv_items={states['arxiv']['item_count']}; github_items={states['github']['item_count']}; "
+    status += "; ".join(name + "_supplement=" + ("ok" if states[name]["status"] == "ok" else "skipped_no_prefetch") for name in ("arxiv", "github"))
+    status += f"; excluded_remaining_7d_dup={excluded}"
+    methods = ", ".join(sorted({s.get("fetch_mode", "local_replay") for s in states.values() if s["status"] == "ok"}))
+    parts = ["# 今日 AI PM 行业雷达", f"报告日期：{day}\n实际生成时间：{generated_at}\n恢复方式：{mode} / {methods}\n缺失来源：{', '.join(missing) or '无'}", "## 1. 五段式日报", status]
+    if any(s.get("fetch_mode") == "historical_snapshot_reconstruction" for s in states.values()):
+        parts.append("历史快照重建仅依据当前 selected 快照中落入上游日报时间窗的可信条目，不能证明原始历史 selected 成员关系。")
+    parts += ["**" + label + "**：" + directions[label] for label in LABELS]
+    parts.append("## 2. 今日 30mins 阅读包")
+    selected = [r for r in links if r["reading_pack_status"] == "selected"]
+    if not selected:
+        parts.append("来源证据不足以形成阅读包，保留链接供人工判断。")
+    for row in selected:
+        parts.append(_headline(row, True) + "\n\n摘要：" + row["display_summary"])
+        parts += ["优先级分类原因：" + row["priority_rationale"], "分类池分类原因：" + row["pool_rationale"],
+                  "推荐阅读原因：" + row["read_reason"], "关注方向：" + row["focus_direction"]]
+        if row.get("published_at") and any(word in row["display_summary"] for word in ("今天", "今日", "昨天")):
+            parts.append("摘要中的相对日期请参考新闻日期。")
+        if row["duplicate_status"] in {"material_update", "carry_over"}:
+            parts.append("保留/去重说明：" + row["duplicate_status"] + " — " + row["novelty_reason"])
+    parts.append("## 3. 未入选阅读包的剩余链接")
+    for row in links:
+        if row["reading_pack_status"] == "selected" or row["duplicate_status"] in {"duplicate_7d", "duplicate_suppressed"}:
+            continue
+        parts.append(_headline(row, False) + "\n\n摘要：" + row["display_summary"])
+        if row["duplicate_status"] in {"material_update", "carry_over"}:
+            parts.append("保留/去重说明：" + row["duplicate_status"] + " — " + row["novelty_reason"])
+    return "\n\n".join(parts) + "\n"
+
+
+def _headline(row, selected):
+    date = row.get("published_at")
+    date = date[:10] if isinstance(date, str) and re.match(r"\d{4}-\d{2}-\d{2}", date) else "未披露"
+    category = ("P0 详细阅读" if row["priority"] == "P0" else "GitHub 热门或可复刻项目" if row["source_name_key"] == "github" else "P1 扫读") if selected else row["priority"]
+    title = row["title"].replace("[", "\\[").replace("]", "\\]")
+    return (f"- [{title}]({row['original_url']}) · 新闻日期：{date} · {category} · 建议池：{row['suggested_pool']} · human_status=pending · "
+            + "标签：" + " · ".join(row["content_tags"]) + ("" if selected else f" · reading_pack_status={row['reading_pack_status']} · 是否建议人工加入阅读包：待人工判断 · {row['source_mix_note']}"))
+
+
+def _version_previous(worker, job):
+    active = worker.daily / "active"
+    paths = {name: active / (job["date"] + "-" + suffix) for name, suffix in (("links", "links.jsonl"), ("report", "report.md"))}
+    if not any(p.exists() for p in paths.values()):
+        return
+    old = {name: p.read_bytes() for name, p in paths.items() if p.exists()}
+    key = src.digest(b"\0".join(old.values()))[:16]
+    target = worker.daily / "revisions" / job["date"] / (str(job["report"].get("revision", "legacy")) + "-" + key)
+    for name, body in old.items():
+        path = target / ("links.jsonl" if name == "links" else "report.md")
+        if path.exists() and path.read_bytes() != body:
+            raise GenerationError("version_conflict")
+        src.atomic_write(path, body)
+    src.write_json(target / "publication.json", job["report"])
+
+
+def generate(worker, job, states, source_fingerprint):
+    day = job["date"]
+    token = uuid.uuid4().hex
+    diagnostic = {"date": day, "attempt_id": token, "started_at": src.timestamp()}
+    try:
+        facts = trusted_facts(worker.root, day, states)
+        with tempfile.TemporaryDirectory(prefix="cortexops-daily-stage-") as name:
+            folder = Path(name)
+            _stage(worker, day, states, folder, facts)
+            active = worker.runtime.read().get("active")
+            if not active:
+                raise GenerationError("model")
+            try:
+                result = worker.runtime.run(worker.runtime.arguments(active, folder), input=_prompt(day), cwd=folder,
+                                            capture_output=True, text=True, timeout=900, env=clean_env())
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise GenerationError("transport") from exc
+            diagnostic["exit_code"] = result.returncode
+            if result.returncode:
+                raise GenerationError(classify_failure(result.stdout + result.stderr))
+            path = folder / "annotations.json"
+            if not path.is_file() or path.stat().st_size > 5_000_000:
+                raise GenerationError("missing_or_oversized_annotations")
+            try:
+                annotations = json.loads(path.read_bytes())
+            except (ValueError, OSError) as exc:
+                raise GenerationError("invalid_annotations") from exc
+            links = merge_annotations(facts, annotations, day)
+            generated_at = src.timestamp()
+            report = render(day, generated_at, job["data_mode"], states, links, annotations["directions"])
+            body = b"".join((json.dumps(row, ensure_ascii=False) + "\n").encode() for row in links)
+            report_body = report.encode()
+            # Re-verify source identity AFTER generation and before any live writes.
+            if fingerprint(src.verify(worker.root, day)) != source_fingerprint:
+                raise GenerationError("source_changed")
+            if day not in report or any("**" + label + "**：" not in report for label in LABELS) or not body:
+                raise GenerationError("invalid_rendered_output")
+            _version_previous(worker, job)
+            active_path = worker.daily / "active"
+            src.atomic_write(active_path / (day + "-links.jsonl"), body)
+            src.atomic_write(active_path / (day + "-report.md"), report_body)
+            report_state = job["report"]
+            report_state.update(status="published", revision=report_state.get("revision", 0) + 1,
+                                source_fingerprint=source_fingerprint, generated_at=generated_at,
+                                links_sha256=src.digest(body), report_sha256=src.digest(report_body), error=None, next_retry_at=None)
+            job["import"] = {"status": "pending", "attempts": 0}
+            worker.save(job)  # Publication marker LAST. Importers must match both hashes.
+            diagnostic["status"] = "published"
+    except Exception as exc:
+        diagnostic.update(status="failed", error_kind=getattr(exc, "kind", "generation"))
+        raise
+    finally:
+        diagnostic["finished_at"] = src.timestamp()
+        src.write_json(worker.daily / "diagnostics" / day / (token + ".json"), diagnostic)
