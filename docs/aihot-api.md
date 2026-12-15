@@ -8,6 +8,7 @@ Production endpoint: https://aihot.news/api/v1. The legacy /api/public paths and
 - Historical: GET /api/v1/dailies/{YYYY-MM-DD}, using its published Shanghai report window. Extract report.sections[].items, highlights and flashes, deduplicating by stable item ID. This is a historical_digest reconstruction, not the full historical selected set.
 - Original upstream JSON is retained byte-for-byte in YYYY-MM-DD-aihot-raw.json. The derived YYYY-MM-DD-aihot-items.json has a normalized items array for generation.
 - Legacy raw items remain readable. Derived data is regenerated from validated raw without refetching it.
+- An empty historical digest may be reconstructed from one complete current selected-set bootstrap, filtered by the upstream digest window (publishedAt first, disclosed discoveredAt fallback). Keep the original pages, complete receipt and hashes; reuse the bootstrap across dates. Mark historical_snapshot_reconstruction and actual fetched time. This does not establish the exact set selected at the historical time.
 - No raw selection snapshot or current repo metrics may be relabeled as an exact historical snapshot.
 
 ## Normalized item mapping

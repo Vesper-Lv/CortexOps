@@ -23,26 +23,26 @@
 - No package, env-file, schema or deployment changes without separate 8-item approval card.
 
 ## Task 1: HTTP/source layer and unified entrypoints
-- [ ] Test redirects, malformed data, valid zero-entry Atom, legacy+v1+historical input, cache identity, reuse hashes and fetch-only-missing.
-- [ ] Implement sources + atomic manifests; migrate old script entrypoints to one shared path, retain supported flags.
-- [ ] Run Python/shell tests, prompt check, structural search and independent logic review.
+- [x] Test redirects, malformed data, valid zero-entry Atom, legacy+v1+historical input, cache identity, reuse hashes and fetch-only-missing.
+- [x] Implement sources + atomic manifests; migrate old script entrypoints to one shared path, retain supported flags.
+- [x] Run Python/shell tests, prompt check, structural search and independent logic review.
 
 ## Task 2: Job/runtime/generation/import lifecycle
-- [ ] Persistent jobs, locks, backoff/control inbox, 14-day bounds, runtime fingerprint/approval/probe/notification.
-- [ ] Isolated Codex staging with prior-seven-day-only memory, stable IDs, validation, revision publication, import acknowledgement.
-- [ ] CLI inventory/backfill/recover/status/control; no silent model switching or output overwrite.
-- [ ] Test idempotency, hold/approve/stale approval, failed generation, restart and publication.
+- [x] Persistent jobs, locks, backoff/control inbox, 14-day bounds, runtime fingerprint/approval/probe/notification.
+- [x] Isolated Codex staging with prior-seven-day-only memory, stable IDs, validation, revision publication, import acknowledgement.
+- [x] CLI inventory/backfill/recover/status/control; no silent model switching or output overwrite.
+- [x] Test idempotency, hold/approve/stale approval, failed generation, restart and publication.
 
 ## Task 3: Workbench monitoring and real actions
-- [ ] Shared file contract, source/job cards + retry/pause/resume/model approval and history checklist.
-- [ ] Guard import of incomplete revision; protect human priority as well as triage/read state.
-- [ ] Durable truthful usage event ledger (no fabricated actions), separate report/action/recording times.
-- [ ] Typecheck/lint/targeted tests and independent review; distinguish original checkout's pre-existing schema drift.
+- [x] Shared file contract, source/job cards + retry/pause/resume/model approval and history checklist.
+- [x] Guard import of incomplete revision; protect human priority as well as triage/read state.
+- [x] Durable truthful usage event ledger (no fabricated actions), separate report/action/recording times.
+- [x] Typecheck/lint/targeted tests and independent review; distinguish original checkout's pre-existing schema drift.
 
 ## Task 4: Real run and delivery
-- [ ] Snapshot 14 dates and DB before writes. Inventory and three representative dates, then chronological 14-day recovery.
+- [x] Snapshot 14 dates and DB before writes. Inventory and three representative dates, then chronological 14-day recovery.
 - [ ] Actual source/run/import evidence per date; preserve reused raw hashes; no complete claim with unresolved sources.
-- [ ] Prepare launchd deployment diff and separate approval card.
+- [x] Prepare launchd deployment diff and separate approval card.
 - [ ] Commit focused changes, push linked backend/UI PRs, attach reviews, reconcile local collaboration ledger.
 
 ## File integration contract
@@ -55,3 +55,12 @@
 - Web writes control requests only, validates dates/actions/known jobs; worker exclusively mutates jobs. Legacy dates without a job publication marker remain importable.
 - data root/state/usage/events.jsonl: event_id, action, report_date, entity_type/entity_id, occurred_at, recorded_at, origin (observed/historical_backfill), evidence. No automatic human-state advancement.
 
+
+## Verified execution checkpoint
+- Source collection:14/14 complete,27 original valid raw files byte-identical.11/30 uses labeled snapshot reconstruction; all upstream pages/receipt retained.
+- Backend:79 Python tests,2 shell tests,prompt check and independent review passed at545990a.
+- Model proposal:explicit user request GPT-6.1 Sol mapped to gpt-6.1-sol; fingerprint-bound approval consumed. Network-enabled minimal probe still rejected by CLI account. No active runtime and no generated/imported report claimed.
+- Workbench:System Health preview verified14/14 sources,0/14 reports,0/14 imports. Transactional import and true retrospective UI under final review.
+- launchd installation remains separately gated by AGENTS.md. No schedule/dependency/env/schema change performed.
+
+Workbench final verification:103 tests and typecheck passed; changed files ESLint clean. Full ESLint has one unchanged baseline react-hooks/set-state-in-effect error in summary-tooltip.tsx:51. Independent review PASS after fixing hostile control input, null marker and removed-revision isolation. Real temporary SQLite verification passed reimport/human-state preservation/removed-row retention/race rollback; production DB writes0.
