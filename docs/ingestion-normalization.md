@@ -1030,3 +1030,7 @@ manual review required
 ```
 
 The user-facing workflow begins at `Inbox`, not at raw collection.
+
+### Runtime-owned publication metadata
+
+`configuration_version` is the runtime fingerprint stamped by the pipeline after model judgments have been validated. It is not an inferred content tag or a user behavior. The matching report publication records model/provider/endpoint/CLI and actual code hash under `report.provenance`; source facts and original summaries remain unchanged.

@@ -74,3 +74,8 @@ python3 scripts/daily-jobs.py --data-root /Users/jiexinlv/CortexOps model-propos
 同一ChatGPT账号/同一gpt-6.1-sol的对照：独立0.142.5探测失败，App内置0.177.4探测成功。仅切换CLI执行路径即可保留所选模型及订阅登录，无需API迁移或安装升级。尚待新运行指纹确认，后台不自动激活。现有服务退出码1表示仍有待模型确认任务，已正确加载并执行；不是安装失败。12/16实时任务已采集三源并等待同一模型门禁。
 
 凭据：`state/daily/recovery-cli-comparison.json`、`recovery-app-cli-preflight.json`、`recovery-scheduler-verification.json`、`scheduler.json`。确认绑定具体配置版本，版本再次变化需要重新确认；当前确认对象为App现有CLI0.177.4 + GPT-6.1 Sol + OpenAI官方提供方 + 现有ChatGPT登录。
+
+## 2026-12-16 新运行版本确认已收到
+用户明确确认App内置CLI0.177.4、GPT-6.1 Sol和现有ChatGPT登录，并要求恢复14天生成与导入。确认绑定指纹 `73f96336b8a60ba4c6563f38b2a2a3c065cfd8876eefc920f7effdcdf20961c1`，按队列流程重新验证后激活，无需再次询问同项许可。
+
+运行版本确认已消费，最小只读验证通过，runtime已激活为ready；active指纹与用户批准版本一致。正式队列开始生成，保留当日优先级；最终完成状态以逐日发布与导入回执为准。
