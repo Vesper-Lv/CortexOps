@@ -8,6 +8,7 @@ import type { PracticeOption } from "@/server/importers/dailyReportParser";
 import { prisma } from "@/server/db";
 import { readUsageEvents, validDate } from "@/server/services/dailyRecovery";
 import { RetrospectivePanel } from "@/components/library/retrospective-panel";
+import { parseSignalRaw, pickSummary } from "@/server/signalRaw";
 
 export const dynamic = "force-dynamic";
 
@@ -46,7 +47,7 @@ export default async function DailyReportDetailPage({ params }: PageProps) {
   ]);
 
   const hasReport = report?.kind === "daily";
-  const signals = hasReport ? await prisma.signal.findMany({ where: { stream: "daily", date }, orderBy: { sourceLine: "asc" }, select: { id: true, title: true, finalPool: true, suggestedPool: true, humanStatus: true } }) : [];
+  const signals = hasReport ? (await prisma.signal.findMany({ where: { stream: "daily", date }, orderBy: { sourceLine: "asc" }, select: { id: true, title: true, originalUrl: true, sourceUrl: true, aihotSummary: true, reason: true, rawJson: true, finalPool: true, suggestedPool: true, humanStatus: true } })).map(({ rawJson, aihotSummary, reason, ...signal }) => ({ ...signal, displaySummary: pickSummary(parseSignalRaw(rawJson), aihotSummary, reason) })) : [];
   const tasks = hasReport ? await prisma.task.findMany({ where: { OR: [{ linkedReportId: date }, { linkedSignalId: { in: signals.map((s) => s.id) } }] }, select: { id: true, title: true, status: true } }) : [];
   const read = hasReport && (await readUsageEvents(process.cwd())).some((e) => e.report_date === date && e.action === "read");
   const readingPack = pageData?.view.readingPack ?? [];
