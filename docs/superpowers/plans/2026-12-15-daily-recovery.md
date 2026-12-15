@@ -43,7 +43,7 @@
 - [x] Snapshot 14 dates and DB before writes. Inventory and three representative dates, then chronological 14-day recovery.
 - [ ] Actual source/run/import evidence per date; preserve reused raw hashes; no complete claim with unresolved sources.
 - [x] Prepare launchd deployment diff and separate approval card.
-- [ ] Commit focused changes, push linked backend/UI PRs, attach reviews, reconcile local collaboration ledger.
+- [x] Commit focused changes, push linked backend/UI PRs, attach reviews, reconcile local collaboration ledger.
 
 ## File integration contract
 - data root/state/daily/jobs/YYYY-MM-DD.json: schema_version=1, date, data_mode, sources, report, import, paused, updated_at.
@@ -64,3 +64,5 @@
 - launchd installation remains separately gated by AGENTS.md. No schedule/dependency/env/schema change performed.
 
 Workbench final verification:103 tests and typecheck passed; changed files ESLint clean. Full ESLint has one unchanged baseline react-hooks/set-state-in-effect error in summary-tooltip.tsx:51. Independent review PASS after fixing hostile control input, null marker and removed-revision isolation. Real temporary SQLite verification passed reimport/human-state preservation/removed-row retention/race rollback; production DB writes0.
+
+Delivery:backend Draft PR#53 (9886db5),frontend Draft PR#54 (9e44c85); both pushed and retained for review. Source collection complete, actual model generation/import blocked and task4 acceptance remains open.
