@@ -250,6 +250,13 @@ def aihot_items(raw, date=None):
     if not isinstance(raw, dict):
         raise SourceError("content", "AIhot response must be an object")
     historical = "report" in raw
+    snapshot = raw.get("fetch_mode") == "historical_snapshot_reconstruction"
+    if snapshot:
+        if (date and raw.get("date") != date) or raw.get("membership_note") != "current_selected_snapshot_not_historical_membership":
+            raise SourceError("date", "snapshot reconstruction lacks target/provenance")
+        window = _historical_window(raw, date or raw.get("date"))
+        if not all(isinstance(raw.get(k), str) and len(raw[k]) == 64 for k in ("digest_sha256", "bootstrap_sha256")):
+            raise SourceError("content", "snapshot reconstruction lacks evidence hashes")
     if "pages" in raw:
         if not isinstance(raw["pages"], list):
             raise SourceError("content", "invalid AIhot page archive")
@@ -282,6 +289,13 @@ def aihot_items(raw, date=None):
             raise SourceError("content", "AIhot item must be an object")
         if historical and (not isinstance(item.get("summary"), str) or not item["summary"].strip()):
             continue
+        if snapshot:
+            basis = item.get("time_basis")
+            if basis not in {"publishedAt", "discoveredAt"} or (basis == "discoveredAt" and item.get("publishedAt")):
+                raise SourceError("date", "invalid historical snapshot timestamp basis")
+            observed = parse_time(item.get(basis))
+            if not window[0] <= observed < window[1]:
+                raise SourceError("date", "snapshot item lies outside upstream report window")
         links = item.get("links", {})
         if not isinstance(links, dict):
             raise SourceError("content", "AIhot links must be an object")
@@ -302,6 +316,7 @@ def aihot_items(raw, date=None):
                        "source": source.get("name", "AIhot") if isinstance(source, dict) else source,
                        "source_url": links.get("aihot") or item.get("source_url") or item.get("permalink") or "https://aihot.news/items/" + item["id"],
                        "publishedAt": item.get("publishedAt"),
+                       **({"summary_origin": "historical_snapshot_reconstruction"} if snapshot else {}),
                        **({"summary_origin": "historical_digest"} if historical else {})})
     return result
 
@@ -395,7 +410,7 @@ def inspect_sources(data_root, date):
                 raw = json_body(body)
                 bound = bound or raw.get("date") == date or raw.get("report", {}).get("date") == date or raw.get("report_date") == date
                 fetched = raw.get("fetched_at")
-                if fetched and raw.get("fetch_mode") != "historical_release_events":
+                if fetched and raw.get("fetch_mode") not in {"historical_release_events", "historical_snapshot_reconstruction"}:
                     if parse_time(fetched).astimezone(SHANGHAI).date().isoformat() != date:
                         raise SourceError("date", "raw fetch timestamp belongs to another date")
                     bound = True
@@ -403,7 +418,8 @@ def inspect_sources(data_root, date):
                 raise SourceError("date", "raw has no verified binding to target date")
             state.update(status="ok", item_count=count, sha256=sha, reused=True, error=None, error_kind=None,
                          next_retry_at=None, http_code=old.get("http_code", 200),
-                         fetch_mode=old.get("fetch_mode", "local_replay"), fetched_at=old.get("fetched_at") or manifest.get("prefetch_at"))
+                         fetch_mode=old.get("fetch_mode") or (raw.get("fetch_mode") or ("historical_digest" if "report" in raw else "local_replay") if name in ("aihot", "github") else "local_replay"),
+                         fetched_at=old.get("fetched_at") or (raw.get("fetched_at") if name in ("aihot", "github") else None) or manifest.get("prefetch_at"))
         except (SourceError, ValueError, TypeError) as exc:
             state.update(error=str(exc), error_kind=getattr(exc, "kind", "content"))
         result[name] = state
@@ -421,13 +437,143 @@ def _save_response(root, date, name, page, response):
                "fetched_at": timestamp(), "http_code": response.status, "etag": response.headers.get("etag"), "sha256": digest(response.body)})
 
 
+def _historical_window(report, date):
+    try:
+        start, end = (parse_time(report.get(k)) for k in ("windowStart", "windowEnd"))
+        if (start.tzinfo is None or end.tzinfo is None or not start < end
+                or end - start > timedelta(days=2) or end.astimezone(SHANGHAI).date().isoformat() != date):
+            raise ValueError("invalid date window")
+        return start, end
+    except (ValueError, TypeError) as exc:
+        raise SourceError("date", "historical digest has no trustworthy report window") from exc
+
+
+def _bootstrap_pages(root, receipt):
+    pages = receipt.get("pages")
+    if not isinstance(pages, list) or not pages:
+        raise SourceError("cache", "snapshot receipt has no original pages")
+    items = []
+    for page in pages:
+        if not isinstance(page, dict):
+            raise SourceError("cache", "invalid snapshot page receipt")
+        path = (Path(root) / str(page.get("path", ""))).resolve()
+        folder = (Path(root) / "state/daily/responses/selected-bootstrap").resolve()
+        if not path.is_relative_to(folder):
+            raise SourceError("cache", "snapshot receipt path escapes evidence folder")
+        try:
+            body = path.read_bytes()
+        except OSError as exc:
+            raise SourceError("cache", "snapshot original page is missing") from exc
+        if digest(body) != page.get("sha256"):
+            raise SourceError("cache", "snapshot original page checksum mismatch")
+        value = json_body(body)
+        if not isinstance(value.get("items"), list) or value.get("asOf") != receipt.get("asOf"):
+            raise SourceError("cache", "snapshot original page identity mismatch")
+        items.extend(value["items"])
+    return items
+
+
+def _selected_bootstrap(root, client):
+    """One complete bootstrap shared across dates, with resumable page receipts."""
+    root = Path(root)
+    path = root / "state/daily/http-cache/aihot-selected-bootstrap.json"
+    receipt_path = path.with_suffix(".receipt.json")
+    receipt = read_json(receipt_path)
+    if receipt_path.exists() and not isinstance(receipt, dict):
+        raise SourceError("cache", "invalid snapshot bootstrap receipt")
+    if receipt and receipt.get("complete"):
+        try:
+            body = path.read_bytes()
+        except OSError as exc:
+            raise SourceError("cache", "snapshot bootstrap body is missing") from exc
+        snapshot = json_body(body)
+        if (digest(body) != receipt.get("sha256") or snapshot.get("hasMore") is not False
+                or snapshot.get("nextPage") is not None or snapshot.get("fields") != "default"
+                or snapshot.get("asOf") != receipt.get("asOf") or snapshot.get("cursor") != receipt.get("cursor")
+                or not isinstance(snapshot.get("items"), list) or len(snapshot["items"]) != receipt.get("count")
+                or snapshot["items"] != _bootstrap_pages(root, receipt)):
+            raise SourceError("cache", "snapshot bootstrap receipt/checksum mismatch")
+        return snapshot, receipt
+    if path.exists() and not receipt:
+        raise SourceError("cache", "snapshot bootstrap has no complete receipt")
+    receipt = receipt or {"complete": False, "pages": [], "nextPage": None}
+    items = _bootstrap_pages(root, receipt) if receipt["pages"] else []
+    seen = set()
+    for _ in range(len(receipt["pages"]), 100):
+        query = {"fields": "default", "limit": 1000}
+        if receipt.get("nextPage"):
+            query["page"] = receipt["nextPage"]
+        url = "https://aihot.news/api/v1/selected/snapshot?" + urlencode(query)
+        if url in seen:
+            raise SourceError("content", "snapshot repeated pagination cursor")
+        seen.add(url)
+        response = client.get(url)
+        value = json_body(response.body)
+        if (not isinstance(value.get("items"), list) or not isinstance(value.get("asOf"), str)
+                or not isinstance(value.get("cursor"), str) or value.get("fields") != "default"
+                or not isinstance(value.get("hasMore"), bool)):
+            raise SourceError("content", "snapshot response contract mismatch")
+        if receipt["pages"] and (value["asOf"] != receipt.get("asOf") or value["cursor"] != receipt.get("cursor")):
+            raise SourceError("content", "snapshot pagination identity changed")
+        more, next_page = value["hasMore"], value.get("nextPage")
+        if more and (not isinstance(next_page, str) or not next_page or next_page == receipt.get("nextPage")):
+            raise SourceError("content", "snapshot missing next page")
+        number = len(receipt["pages"]) + 1
+        original = root / "state/daily/responses/selected-bootstrap" / f"page-{number:04d}.json"
+        if original.exists() and original.read_bytes() != response.body:
+            raise SourceError("cache", "refusing to overwrite snapshot evidence")
+        atomic_write(original, response.body)
+        client.remember(response)
+        items.extend(value["items"])
+        receipt.update(asOf=value["asOf"], cursor=value["cursor"], nextPage=next_page if more else None,
+                       fetched_at=timestamp())
+        receipt["pages"].append({"path": str(original.relative_to(root)), "sha256": digest(response.body), "url": url})
+        write_json(receipt_path, receipt)
+        if not more:
+            snapshot = {"schemaVersion": 1, "asOf": receipt["asOf"], "fields": "default", "cursor": receipt["cursor"],
+                        "count": len(items), "hasMore": False, "nextPage": None, "items": items}
+            body = (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n").encode()
+            atomic_write(path, body)
+            receipt.update(complete=True, count=len(items), sha256=digest(body))
+            write_json(receipt_path, receipt)
+            return snapshot, receipt
+    raise SourceError("content", "snapshot bootstrap exceeded 100 pages")
+
+
 def _fetch_aihot(root, date, historical, client):
     base = "https://aihot.news/api/v1/"
     if historical:
         response = client.get(base + "dailies/" + date)
+        raw = json_body(response.body)
+        items = aihot_items(raw, date)
+        _save_response(root, date, "aihot", 1, response)
+        if not items:
+            start, end = _historical_window(raw.get("report", {}), date)
+            client.remember(response)
+            snapshot, receipt = _selected_bootstrap(root, client)
+            selected = []
+            for item in snapshot["items"]:
+                if not isinstance(item, dict):
+                    continue
+                basis = "publishedAt" if item.get("publishedAt") else "discoveredAt"
+                try:
+                    when = parse_time(item.get(basis))
+                    if not start <= when < end:
+                        continue
+                    aihot_items({"items": [item]})
+                except (SourceError, ValueError, TypeError):
+                    continue
+                selected.append({**item, "time_basis": basis})
+            archive = {"schema_version": 1, "date": date, "fetch_mode": "historical_snapshot_reconstruction",
+                       "fetched_at": timestamp(), "windowStart": timestamp(start), "windowEnd": timestamp(end),
+                       "digest_sha256": digest(response.body), "bootstrap_sha256": receipt["sha256"],
+                       "bootstrap_as_of": receipt["asOf"], "membership_note": "current_selected_snapshot_not_historical_membership",
+                       "items": selected}
+            body = (json.dumps(archive, ensure_ascii=False, indent=2) + "\n").encode()
+            validate_raw("aihot", body, date)
+            return body, "historical_snapshot_reconstruction"
         validate_raw("aihot", response.body, date)
         client.remember(response)
-        _save_response(root, date, "aihot", 1, response)
         return response.body, "historical_digest"
     if date != utc_now().astimezone(SHANGHAI).date().isoformat():
         raise SourceError("date", "live AIhot collection requires the current Shanghai date; use historical mode")
