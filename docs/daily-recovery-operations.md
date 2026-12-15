@@ -54,3 +54,16 @@ python3 scripts/daily-jobs.py --data-root /Users/jiexinlv/CortexOps model-propos
 ## 验收证据
 
 实际回补验收：`outputs/daily-recovery-2026-11-30_2026-12-13.md`、`state/daily/recovery-acceptance.json`。备份：`state/daily/backups/2026-12-15-before-recovery`。本轮来源14/14完整，原有27份 raw 校验值不变；模型受阻时日报与导入仍分别显示0/14，不能宣告全部回补完成。
+
+## 2026-12-16 调度审批
+用户已明确批准上一轮完整调度卡：保留09:00日报，新增每15分钟/登录恢复，固定运行路径、备份/回滚与状态验收。无需再次索取同项批准。GPT-6.1 Sol 模型访问仍需诊断；调度批准不视为允许切换API计费/凭据或升级依赖。
+
+## 2026-12-16 模型诊断更正
+独立CLI0.142.5与App内置CLI0.177.4不同。现有App内置路径 `/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex` 已用相同ChatGPT登录和 `gpt-6.1-sol` 通过最小只读验证，因此无需先换模型或API。旧版报错不足以断言账号没有权限。新运行指纹为 `73f96336b8a60ba4c6563f38b2a2a3c065cfd8876eefc920f7effdcdf20961c1`；尚未激活。模型名称/提供方/计费方式不变，仅切换到本机已安装新版CLI，仍按版本确认门禁处理。
+
+官方依据：[0.159.1发布](https://github.com/openai/codex/releases/tag/rust-v0.159.1)、[模型说明](https://learn.chatgpt.com/docs/models)、[登录与计费](https://learn.chatgpt.com/docs/auth)。
+
+## 已批准的调度安装入口
+`python3 scripts/daily-schedule.py install` 接收显式 `--code-root`、`--data-root`、`--workbench-root`、`--database`、`--python-bin`、`--node-bin`、`--codex-bin`。`render` 输出两份配置供检查，`daily`/`recovery` 是固定调度入口；无 shell 命令拼接。安装前检查全部入口与可执行工具，备份现有plist与启用凭据；仅在两服务bootstrap/print验证成功后发布scheduler.json。失败时尽量恢复所有文件/服务，任何恢复失败均显示enabled:false。
+
+当前原始checkout都有未提交工作，正式后台固定引用 `.codex/worktrees` 中已审查commit的独立运行checkout；数据根仍为 `/Users/jiexinlv/CortexOps`，数据库仍为原Workbench数据库。PR合并后可在同一安装入口切换到合并版本，不覆盖原始WIP。09:00按主机系统时区触发，本机已确认系统为Asia/Shanghai；TZ环境只约束进程日期。
