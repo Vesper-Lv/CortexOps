@@ -66,3 +66,5 @@
 Workbench final verification:103 tests and typecheck passed; changed files ESLint clean. Full ESLint has one unchanged baseline react-hooks/set-state-in-effect error in summary-tooltip.tsx:51. Independent review PASS after fixing hostile control input, null marker and removed-revision isolation. Real temporary SQLite verification passed reimport/human-state preservation/removed-row retention/race rollback; production DB writes0.
 
 Delivery:backend Draft PR#53 (9886db5),frontend Draft PR#54 (9e44c85); both pushed and retained for review. Source collection complete, actual model generation/import blocked and task4 acceptance remains open.
+
+2026-12-16: schedulecardapprovedandinstalled(d2ba4a5),stableworktreesandverifiedlaunchdreceiptsinplace. Same-modelprobe succeedsusingApp-installedCLI0.177.4; noAPIornewdependencyneeded. Explicitnewruntimefingerprintconfirmationremainsbeforeactivation;14targetreports/imports0. Backend87tests+2shellchecks+independentreviewPASS.

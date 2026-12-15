@@ -67,3 +67,10 @@ python3 scripts/daily-jobs.py --data-root /Users/jiexinlv/CortexOps model-propos
 `python3 scripts/daily-schedule.py install` 接收显式 `--code-root`、`--data-root`、`--workbench-root`、`--database`、`--python-bin`、`--node-bin`、`--codex-bin`。`render` 输出两份配置供检查，`daily`/`recovery` 是固定调度入口；无 shell 命令拼接。安装前检查全部入口与可执行工具，备份现有plist与启用凭据；仅在两服务bootstrap/print验证成功后发布scheduler.json。失败时尽量恢复所有文件/服务，任何恢复失败均显示enabled:false。
 
 当前原始checkout都有未提交工作，正式后台固定引用 `.codex/worktrees` 中已审查commit的独立运行checkout；数据根仍为 `/Users/jiexinlv/CortexOps`，数据库仍为原Workbench数据库。PR合并后可在同一安装入口切换到合并版本，不覆盖原始WIP。09:00按主机系统时区触发，本机已确认系统为Asia/Shanghai；TZ环境只约束进程日期。
+
+## 2026-12-16 部署验收
+用户批准后已安装两项服务并核验加载，恢复服务已人工再次唤醒。09:00日任务保留，900秒恢复及两项RunAtLoad启用。原plist备份位于 `/Users/jiexinlv/CortexOps/state/daily/backups/schedule-20261215T173124Z-a13ab8e1`。正式代码固定在 `/Users/jiexinlv/.codex/worktrees/cortexops-daily-runtime/CortexOps`（d2ba4a5），事务导入固定在 `/Users/jiexinlv/.codex/worktrees/cortexops-recovery-runtime/CortexOps-web-workbench`（9e44c85），原始脏checkout未覆盖。87项后端测试、2项shell测试和独立调度复核通过。
+
+同一ChatGPT账号/同一gpt-6.1-sol的对照：独立0.142.5探测失败，App内置0.177.4探测成功。仅切换CLI执行路径即可保留所选模型及订阅登录，无需API迁移或安装升级。尚待新运行指纹确认，后台不自动激活。现有服务退出码1表示仍有待模型确认任务，已正确加载并执行；不是安装失败。12/16实时任务已采集三源并等待同一模型门禁。
+
+凭据：`state/daily/recovery-cli-comparison.json`、`recovery-app-cli-preflight.json`、`recovery-scheduler-verification.json`、`scheduler.json`。确认绑定具体配置版本，版本再次变化需要重新确认；当前确认对象为App现有CLI0.177.4 + GPT-6.1 Sol + OpenAI官方提供方 + 现有ChatGPT登录。
