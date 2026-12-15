@@ -41,7 +41,7 @@
 
 ## Task 4: Real run and delivery
 - [x] Snapshot 14 dates and DB before writes. Inventory and three representative dates, then chronological 14-day recovery.
-- [ ] Actual source/run/import evidence per date; preserve reused raw hashes; no complete claim with unresolved sources.
+- [x] Actual source/run/import evidence per date; preserve reused raw hashes; no complete claim with unresolved sources.
 - [x] Prepare launchd deployment diff and separate approval card.
 - [x] Commit focused changes, push linked backend/UI PRs, attach reviews, reconcile local collaboration ledger.
 
@@ -56,15 +56,18 @@
 - data root/state/usage/events.jsonl: event_id, action, report_date, entity_type/entity_id, occurred_at, recorded_at, origin (observed/historical_backfill), evidence. No automatic human-state advancement.
 
 
-## Verified execution checkpoint
-- Source collection:14/14 complete,27 original valid raw files byte-identical.11/30 uses labeled snapshot reconstruction; all upstream pages/receipt retained.
-- Backend:79 Python tests,2 shell tests,prompt check and independent review passed at545990a.
-- Model proposal:explicit user request GPT-6.1 Sol mapped to gpt-6.1-sol; fingerprint-bound approval consumed. Network-enabled minimal probe still rejected by CLI account. No active runtime and no generated/imported report claimed.
-- Workbench:System Health preview verified14/14 sources,0/14 reports,0/14 imports. Transactional import and true retrospective UI under final review.
-- launchd installation remains separately gated by AGENTS.md. No schedule/dependency/env/schema change performed.
+## Verified completion (2026-12-16 Asia/Shanghai)
 
-Workbench final verification:103 tests and typecheck passed; changed files ESLint clean. Full ESLint has one unchanged baseline react-hooks/set-state-in-effect error in summary-tooltip.tsx:51. Independent review PASS after fixing hostile control input, null marker and removed-revision isolation. Real temporary SQLite verification passed reimport/human-state preservation/removed-row retention/race rollback; production DB writes0.
+All14 target dates have three validated sources, nonempty report+links, exact-version Web import receipts and successful per-date audits.629 date-associated rows were imported (394 distinct canonical keys).27original valid raw files remain byte-identical.11/30 uses disclosed snapshot reconstruction with3 real entries, preserving original empty digest and six-page evidence.
 
-Delivery:backend Draft PR#53 (9886db5),frontend Draft PR#54 (9e44c85); both pushed and retained for review. Source collection complete, actual model generation/import blocked and task4 acceptance remains open.
+User explicitly approved App-bundled CLI0.177.4 + gpt-6.1-sol + existing ChatGPT login. The exact fingerprint73f96336b8a60ba4c6563f38b2a2a3c065cfd8876eefc920f7effdcdf20961c1 was re-probed and activated. Source/HTTP rules, model approval holds, per-date runtime/code provenance and all manual feedback protections remain active.
 
-2026-12-16: schedulecardapprovedandinstalled(d2ba4a5),stableworktreesandverifiedlaunchdreceiptsinplace. Same-modelprobe succeedsusingApp-installedCLI0.177.4; noAPIornewdependencyneeded. Explicitnewruntimefingerprintconfirmationremainsbeforeactivation;14targetreports/imports0. Backend87tests+2shellchecks+independentreviewPASS.
+The approved09:00daily and900-second/login recovery services are installed and verified. Runtime backend is pinned2d3f21f, Workbench07ec64e, in attached persistent worktrees; both original dirty checkouts remain preserved. Related Draft PRs#53/#54 are pushed and remain unmerged.
+
+Verification:88backend tests,2shell checks,prompt check and independent source/worker/schedule/provenance reviews pass.103frontend tests,typecheck,changed-fileeslint and independent review pass; full eslint retains one unchanged baseline summary-tooltip.tsx:51 issue. Real SQLite import, exact hashes/revisions, source-fact equality and idempotent rerun all pass. All pre-existing database rows,2Tasks,16AuditLogs and live memory/pools remain unchanged; rerun added no diagnostic/model calls or database rows.
+
+Each new publication records model/provider/CLI/runtime fingerprint and actual code hash; report,job,links and attempt diagnostics agree. Four initial publications were enriched asrevision2 without model rerun, preserving originals and generated times; independent artifact review passed.
+
+No historical user behaviors were fabricated. Evidence limitations leave selected reading packs empty; all trusted summaries and source links are exposed for actual retrospective reading/confirmation/task actions. Acceptance does not depend on future behavior counts.
+
+Local acceptance:outputs/daily-recovery-2026-11-30_2026-12-13.md;state/daily/recovery-acceptance.json;recovery-publication-audit.json;recovery-idempotency.json. Database backups exist before and after recovery.
