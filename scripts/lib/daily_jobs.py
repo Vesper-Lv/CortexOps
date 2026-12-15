@@ -138,6 +138,13 @@ class Worker:
             raise ValueError("unknown control fields")
         if not isinstance(request.get("id"), str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", request["id"]):
             raise ValueError("invalid control id")
+        if "created_at" in request:
+            try:
+                created = src.parse_time(request["created_at"])
+                if created.tzinfo is None:
+                    raise ValueError("control timestamp needs timezone")
+            except (ValueError, TypeError) as exc:
+                raise ValueError("invalid control timestamp") from exc
         action, day, target = (request.get(k) for k in ("action", "date", "target"))
         if action not in TARGETS or target not in TARGETS[action]:
             raise ValueError("invalid action/target")
@@ -156,7 +163,20 @@ class Worker:
         return request
 
     def _consume_controls(self):
-        paths = sorted(self.control_dir.glob("*.processing")) + sorted(self.control_dir.glob("*.json"))
+        paths = list(self.control_dir.glob("*.processing")) + list(self.control_dir.glob("*.json"))
+        def order(path):
+            received = path.stat().st_mtime_ns
+            request = src.read_json(path, {}) if path.stat().st_size <= 16384 else {}
+            try:
+                created = src.parse_time(request.get("created_at"))
+                if created.tzinfo is None:
+                    raise ValueError("missing timezone")
+                submitted = created.timestamp()
+            except (ValueError, TypeError, AttributeError):
+                submitted = received / 1_000_000_000
+            # rename to .processing preserves mtime, including after a crash.
+            return submitted, received, path.stem
+        paths.sort(key=order)
         for path in paths:
             result_path = self.daily / "control-results" / (path.stem + ".json")
             if result_path.exists():

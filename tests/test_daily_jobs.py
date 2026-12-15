@@ -171,6 +171,29 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(w.enqueue(DATE)["report"]["revision"], 7)
         self.assertEqual(path.read_bytes(), before)
 
+    def test_opposing_controls_apply_in_submission_order_not_uuid_order(self):
+        w = self.worker()
+        w.enqueue(DATE)
+        for identity, action, created in (("zzpause", "pause", "2026-12-15T00:00:00Z"),
+                                          ("aaresume", "resume", "2026-12-15T00:00:01Z")):
+            sources.write_json(w.control_dir / (identity + ".json"), {"schema_version": 1, "id": identity, "date": DATE, "action": action, "target": "job", "created_at": created})
+        with jobs.FileLock(w.locks_dir / "worker.lock"):
+            w._consume_controls()
+        self.assertFalse(w.load(DATE)["paused"])
+
+    def test_interrupted_control_preserves_order_and_equal_timestamp_uses_received_time(self):
+        import os
+        w = self.worker()
+        w.enqueue(DATE)
+        rows = (("zzpause", "pause", ".processing", 1000000000), ("aaresume", "resume", ".json", 2000000000))
+        for identity, action, suffix, received in rows:
+            path = w.control_dir / (identity + suffix)
+            sources.write_json(path, {"schema_version": 1, "id": identity, "date": DATE, "action": action, "target": "job", "created_at": "2026-12-15T00:00:00Z"})
+            os.utime(path, ns=(received, received))
+        with jobs.FileLock(w.locks_dir / "worker.lock"):
+            w._consume_controls()
+        self.assertFalse(w.load(DATE)["paused"])
+
 class HeldRuntime:
     def ensure(self):
         return False
