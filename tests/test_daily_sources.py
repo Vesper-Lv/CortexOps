@@ -204,6 +204,36 @@ class SourceTests(unittest.TestCase):
                 self.assertEqual(state["status"], "pending")
                 self.assertEqual(state["error_kind"], "content")
 
+    def test_nonstring_existing_github_timestamps_do_not_abort_collection(self):
+        item = {"full_name": "org/repo", "html_url": "https://github.com/org/repo"}
+        malformed_values = ({"fetched_at": 42, "items": [item]},
+                            {"report_date": self.date, "fetch_mode": "historical_release_events",
+                             "repositories_checked": ["org/repo"], "items": [{**item, "published_at": 42}]})
+        for malformed in malformed_values:
+            with self.subTest(malformed=malformed), tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                active = root / "state/daily/active"
+                active.mkdir(parents=True)
+                (active / f"{self.date}-github-raw.json").write_text(json.dumps(malformed))
+                state = self.m.inspect_sources(root, self.date)["github"]
+                self.assertEqual(state["status"], "pending")
+                self.assertEqual(state["error_kind"], "content")
+                calls = []
+                def serve(url, headers):
+                    calls.append(url)
+                    if "aihot" in url:
+                        return self.m.HttpResponse(200, {}, json.dumps({"items": [self.item()]}).encode(), url)
+                    if "github" in url:
+                        return self.m.HttpResponse(503, {}, b"", url)
+                    return self.m.HttpResponse(200, {}, b'<feed xmlns="http://www.w3.org/2005/Atom"/>', url)
+                result = self.m.prefetch(root, self.date, historical=False, client=self.m.HttpClient(root / "cache", serve))
+                self.assertTrue(result["ready"])
+                self.assertEqual(result["sources"]["github"]["status"], "retry_wait")
+                self.assertEqual(result["sources"]["arxiv"]["status"], "ok")
+                persisted = json.loads((active / f"{self.date}-ingest-manifest.json").read_text())
+                self.assertEqual(persisted, result)
+                self.assertEqual(len(calls), 3)
+
     def test_nested_malformed_source_shapes_raise_content_errors(self):
         bad_items = [{**self.item(), "links": [], "url": "https://example.org/fallback"},
                      {**self.item(), "source": ["unexpected"]}]

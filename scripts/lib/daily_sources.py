@@ -42,6 +42,8 @@ def parse_date(value):
 
 
 def parse_time(value):
+    if not isinstance(value, str):
+        raise ValueError("timestamp must be a string")
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
