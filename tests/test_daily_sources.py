@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import subprocess
 from datetime import datetime, timezone
 
@@ -97,6 +98,19 @@ class SourceTests(unittest.TestCase):
             self.m._fetch_arxiv(self.root, self.date, True, self.m.HttpClient(self.root / "cache", serve))
         self.assertEqual(caught.exception.kind, "date")
 
+    def test_curl_ignores_default_config_before_any_other_option(self):
+        def run(args, **kwargs):
+            self.assertEqual(args[:2], ["curl", "--disable"])
+            self.assertNotIn("-L", args)
+            self.assertNotIn("--location", args)
+            self.assertNotIn("env", kwargs)
+            Path(args[args.index("-D") + 1]).write_text("HTTP/2 200\ncontent-type: application/json\n")
+            Path(args[args.index("-o") + 1]).write_bytes(b'{"items":[]}')
+            return subprocess.CompletedProcess(args, 0, "200", "")
+        with patch.object(self.m.subprocess, "run", side_effect=run):
+            response = self.m.curl_transport("https://aihot.news/api/v1/items", {})
+        self.assertEqual(response.body, b'{"items":[]}')
+
     def test_redirect_requires_trusted_https_and_validates_final(self):
         calls = []
         def transport(url, headers):
@@ -147,6 +161,108 @@ class SourceTests(unittest.TestCase):
             p.write_bytes(b"corrupt")
         with self.assertRaises(self.m.SourceError):
             c.get(url)
+
+    def test_redirect_never_reuses_conditional_cache_of_another_resource(self):
+        source = "https://aihot.news/api/v1/items?limit=1"
+        target = "https://aihot.news/api/v1/items?limit=2"
+        calls = []
+        def serve(url, headers):
+            calls.append((url, dict(headers)))
+            if url == source:
+                return self.m.HttpResponse(301, {"location": target}, b"", url)
+            return self.m.HttpResponse(304, {}, b"", url)
+        client = self.m.HttpClient(self.root / "cache", serve)
+        cached = self.m.HttpResponse(200, {"etag": '"resource-a"'}, b'{"items":["resource-a"]}', source)
+        client.remember(cached)
+        with self.assertRaises(self.m.SourceError) as caught:
+            client.get(source)
+        self.assertEqual(caught.exception.kind, "cache")
+        self.assertEqual(calls[0][1].get("If-None-Match"), '"resource-a"')
+        self.assertNotIn("If-None-Match", calls[1][1])
+        self.assertEqual(calls[1][0], target)
+
+    def test_malformed_aihot_pagination_persists_failure_and_retains_supplements(self):
+        self.seed_supplements()
+        def serve(url, headers):
+            return self.m.HttpResponse(200, {}, json.dumps({"items": [self.item()], "page": "unexpected"}).encode(), url)
+        manifest = self.m.prefetch(self.root, self.date, historical=False, client=self.m.HttpClient(self.root / "cache", serve))
+        self.assertFalse(manifest["ready"])
+        self.assertEqual(manifest["sources"]["aihot"]["status"], "blocked")
+        self.assertEqual(manifest["sources"]["aihot"]["error_kind"], "content")
+        persisted = json.loads((self.active / f"{self.date}-ingest-manifest.json").read_text())
+        self.assertEqual(persisted["sources"]["github"]["status"], "ok")
+        self.assertEqual(persisted["sources"]["arxiv"]["status"], "ok")
+        self.assertFalse((self.active / f"{self.date}-aihot-raw.json").exists())
+
+    def test_malformed_github_existing_item_is_invalid_not_crash(self):
+        self.seed_supplements()
+        p = self.active / f"{self.date}-github-raw.json"
+        for value in (None, 12, [], {}):
+            p.write_text(json.dumps({"fetched_at": "2026-12-01T01:00:00Z", "items": [{"full_name": "org/repo", "html_url": value}]}))
+            with self.subTest(value=value):
+                state = self.m.inspect_sources(self.root, self.date)["github"]
+                self.assertEqual(state["status"], "pending")
+                self.assertEqual(state["error_kind"], "content")
+
+    def test_nested_malformed_source_shapes_raise_content_errors(self):
+        bad_items = [{**self.item(), "links": [], "url": "https://example.org/fallback"},
+                     {**self.item(), "source": ["unexpected"]}]
+        for item in bad_items:
+            with self.subTest(item=item):
+                with self.assertRaises(self.m.SourceError) as caught:
+                    self.m.aihot_items({"items": [item]}, self.date)
+                self.assertEqual(caught.exception.kind, "content")
+        for sections in ([None], [{"items": None}], "unexpected"):
+            with self.subTest(sections=sections):
+                with self.assertRaises(self.m.SourceError) as caught:
+                    self.m.aihot_items({"report": {"date": self.date, "sections": sections}}, self.date)
+                self.assertEqual(caught.exception.kind, "content")
+
+    def test_malformed_github_fresh_items_persist_failure_and_continue(self):
+        for malformed in (None, 12, [], "unexpected", {"full_name": ["org/repo"], "html_url": "https://github.com/org/repo"}):
+            with self.subTest(malformed=malformed), tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                calls = []
+                def serve(url, headers):
+                    calls.append(url)
+                    if "aihot" in url:
+                        body = json.dumps({"items": [self.item()]}).encode()
+                    elif "github" in url:
+                        body = json.dumps({"items": [malformed]}).encode()
+                    else:
+                        body = b'<feed xmlns="http://www.w3.org/2005/Atom"/>'
+                    return self.m.HttpResponse(200, {}, body, url)
+                result = self.m.prefetch(root, self.date, historical=False, client=self.m.HttpClient(root / "cache", serve))
+                self.assertTrue(result["ready"])
+                self.assertFalse(result["all_complete"])
+                self.assertEqual(result["sources"]["github"]["status"], "blocked")
+                self.assertEqual(result["sources"]["github"]["error_kind"], "content")
+                self.assertEqual(result["sources"]["arxiv"]["status"], "ok")
+                persisted = json.loads((root / f"state/daily/active/{self.date}-ingest-manifest.json").read_text())
+                self.assertEqual(persisted, result)
+                self.assertEqual(len(calls), 3)
+
+    def test_malformed_github_release_items_persist_failure_and_continue(self):
+        for malformed in (None, 12, [], "unexpected", {"published_at": []}):
+            with self.subTest(malformed=malformed), tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                active = root / "state/daily/active"
+                active.mkdir(parents=True)
+                (active / "2026-11-30-github-raw.json").write_text(json.dumps({"items": [{"full_name": "org/repo"}]}))
+                def serve(url, headers):
+                    if "aihot" in url:
+                        body = json.dumps({"report": {"date": self.date, "sections": [{"items": [self.item()]}]}}).encode()
+                    elif "github" in url:
+                        body = json.dumps([malformed]).encode()
+                    else:
+                        body = b'<feed xmlns="http://www.w3.org/2005/Atom"/>'
+                    return self.m.HttpResponse(200, {}, body, url)
+                result = self.m.prefetch(root, self.date, historical=True, client=self.m.HttpClient(root / "cache", serve))
+                self.assertTrue(result["ready"])
+                self.assertEqual(result["sources"]["github"]["status"], "blocked")
+                self.assertEqual(result["sources"]["github"]["error_kind"], "content")
+                self.assertEqual(result["sources"]["arxiv"]["status"], "ok")
+                self.assertTrue((active / f"{self.date}-ingest-manifest.json").is_file())
 
     def test_http_failure_classification(self):
         for status, kind in [(400, "contract"), (404, "contract"), (410, "contract"), (401, "access"), (403, "access"), (429, "rate_limit"), (503, "server")]:

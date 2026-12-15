@@ -114,10 +114,11 @@ def checked_url(url, group=None):
 
 
 def curl_transport(url, headers):
+    # Disable default curl config first so it cannot enable automatic redirects.
     # Deliberately no -L: every redirect must pass checked_url BEFORE sending.
     with tempfile.TemporaryDirectory(prefix="cortexops-http-") as name:
         folder = Path(name)
-        args = ["curl", "--compressed", "-4", "-sS", "--connect-timeout", "15", "--max-time", "60",
+        args = ["curl", "--disable", "--compressed", "-4", "-sS", "--connect-timeout", "15", "--max-time", "60",
                 "-D", str(folder / "headers"), "-o", str(folder / "body"), "-w", "%{http_code}"]
         # Headers use a private config file, keeping an existing optional token
         # out of the subprocess argument list and diagnostic text.
@@ -204,13 +205,14 @@ class HttpClient:
                     raise SourceError("redirect", "redirect limit exceeded or Location is missing", response.status)
                 target = urljoin(url, response.headers["location"])
                 checked_url(target, group)
+                if target != url:
+                    sent.pop("If-None-Match", None)
                 if urlsplit(target).hostname != urlsplit(url).hostname:
                     sent.pop("Authorization", None)
-                    sent.pop("If-None-Match", None)
                 url = target
                 continue
             if response.status == 304:
-                if cached is None or "If-None-Match" not in sent:
+                if url != request_url or cached is None or "If-None-Match" not in sent:
                     raise SourceError("cache", "304 without exact validated request cache", 304)
                 result = HttpResponse(200, meta.get("headers", {}), cached, url)
                 result.request_url = request_url
@@ -270,16 +272,20 @@ def aihot_items(raw, date=None):
         values = raw.get("items")
         if not isinstance(values, list):
             raise SourceError("content", "AIhot items must be an array")
+        if not isinstance(raw.get("page", {}), dict):
+            raise SourceError("content", "AIhot pagination must be an object")
     result, seen = [], set()
     for item in values:
         if not isinstance(item, dict):
             raise SourceError("content", "AIhot item must be an object")
         if historical and (not isinstance(item.get("summary"), str) or not item["summary"].strip()):
             continue
-        links = item.get("links") or {}
+        links = item.get("links", {})
         if not isinstance(links, dict):
             raise SourceError("content", "AIhot links must be an object")
         source = item.get("source")
+        if source is not None and not isinstance(source, (str, dict)):
+            raise SourceError("content", "AIhot source must be a name or object")
         original = links.get("original") or item.get("url")
         for field in ("id", "title", "summary"):
             if not isinstance(item.get(field), str) or not item[field].strip():
@@ -338,7 +344,8 @@ def validate_raw(name, body, date=None):
     if not isinstance(items, list):
         raise SourceError("content", "GitHub items must be an array")
     for item in items:
-        if not isinstance(item, dict) or not item.get("full_name") or not item.get("html_url", "").startswith("https://github.com/"):
+        if (not isinstance(item, dict) or not isinstance(item.get("full_name"), str) or not item["full_name"]
+                or not isinstance(item.get("html_url"), str) or not item["html_url"].startswith("https://github.com/")):
             raise SourceError("content", "GitHub item missing repository identity")
     if value.get("report_date") and value["report_date"] != date:
         raise SourceError("date", "GitHub historical report date mismatch")
@@ -495,6 +502,9 @@ def _fetch_github(root, date, historical, client, code_root):
                 raise SourceError("content", "GitHub releases is not JSON") from exc
             if not isinstance(releases, list):
                 raise SourceError("content", "GitHub releases must be an array")
+            for release in releases:
+                if not isinstance(release, dict) or (release.get("published_at") is not None and not isinstance(release["published_at"], str)):
+                    raise SourceError("content", "invalid GitHub release item")
             client.remember(response)
             _save_response(root, date, "github", page, response)
             if len(releases) == 100 and releases[-1].get("published_at") and parse_time(releases[-1]["published_at"]).astimezone(SHANGHAI).date().isoformat() >= date:
@@ -516,8 +526,7 @@ def _fetch_github(root, date, historical, client, code_root):
         url = "https://api.github.com/search/repositories?" + urlencode({"q": query, "sort": "stars", "order": "desc", "per_page": int(config.get("per_page", 15))})
         response = client.get(url, headers)
         source = json_body(response.body)
-        if not isinstance(source.get("items"), list):
-            raise SourceError("content", "GitHub search items missing")
+        validate_raw("github", response.body, date)
         value = {"fetched_at": timestamp(), "query": url, "items": [{k: item.get(k) for k in ("full_name", "html_url", "description", "stargazers_count", "pushed_at", "topics")} for item in source["items"]]}
         validate_raw("github", json.dumps(value).encode(), date)
         client.remember(response)
