@@ -11,8 +11,10 @@ import { importArchiveReports } from "@/server/importers/importArchiveReports";
 import { importFocusPolicyFromMarkdown, refreshExpiredFocusRules } from "@/server/services/focusRules";
 import { prismaSignalRepository } from "@/server/importers/prismaSignalRepository";
 import { prisma } from "@/server/db";
+import { importManagedDays } from "@/server/importers/managedRecoveryImport";
 
 async function main() {
+  const recovery = await importManagedDays(process.cwd(), prisma);
   const sources = await buildDefaultSources();
   const summary = await runImport(
     { readFile: (p) => readFile(p, "utf8"), repo: prismaSignalRepository },
@@ -49,6 +51,8 @@ async function main() {
   console.log("daily reports:", reportSummary);
   console.log("archive reports:", archiveSummary);
   console.log("focus rules:", focusSummary);
+  console.log("recovery:", recovery);
+  if (recovery.errors.length) process.exitCode = 1;
   await prisma.$disconnect();
 }
 

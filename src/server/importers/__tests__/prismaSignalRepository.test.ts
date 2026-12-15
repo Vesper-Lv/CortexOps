@@ -135,6 +135,7 @@ describe("prismaSignalRepository", () => {
       })
     );
     expect(call.update.title).toBe("Updated title");
+    expect(call.update).not.toHaveProperty("priority");
   });
 
   it("seeds human-owned fields on candidate create", async () => {
@@ -175,5 +176,6 @@ describe("prismaSignalRepository", () => {
       })
     );
     expect(call.update.title).toBe("Updated pool title");
+    expect(call.update).not.toHaveProperty("priority");
   });
 });

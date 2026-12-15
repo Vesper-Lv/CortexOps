@@ -67,6 +67,7 @@ export const navigationSections: NavSection[] = [
     basePath: "/settings",
     children: [
       { href: "/settings", label: "General", icon: Settings },
+      { href: "/settings/system-health" as Route, label: "System Health", icon: Settings },
       { href: "/settings/focus-rules", label: "Focus Rules", icon: SlidersHorizontal }
     ]
   }

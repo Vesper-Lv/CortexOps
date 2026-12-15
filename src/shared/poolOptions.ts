@@ -1,4 +1,7 @@
 export const POOL_OPTIONS = [
+  "product",
+  "engineering",
+  "paper",
   "product_inspiration",
   "paper_candidate",
   "demo_replication",
@@ -22,6 +25,9 @@ export function assertValidPool(pool: string): asserts pool is PoolOption {
 
 /** Board / list column order. `drop` stays a valid PoolOption but is not seeded or shown as a column. */
 export const POOL_DISPLAY_ORDER = [
+  "product",
+  "engineering",
+  "paper",
   "product_inspiration",
   "paper_candidate",
   "demo_replication",

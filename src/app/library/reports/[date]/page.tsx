@@ -5,6 +5,9 @@ import { ReadingPack } from "@/components/dashboard/reading-pack";
 import { getDailyPageData } from "@/server/services/dailyView";
 import { getDailyReportDetail } from "@/server/services/reports";
 import type { PracticeOption } from "@/server/importers/dailyReportParser";
+import { prisma } from "@/server/db";
+import { readUsageEvents, validDate } from "@/server/services/dailyRecovery";
+import { RetrospectivePanel } from "@/components/library/retrospective-panel";
 
 export const dynamic = "force-dynamic";
 
@@ -36,12 +39,16 @@ function ReadOnlyPractices({ practices }: { practices: PracticeOption[] }) {
 
 export default async function DailyReportDetailPage({ params }: PageProps) {
   const { date } = await params;
+  validDate(date);
   const [report, pageData] = await Promise.all([
     getDailyReportDetail(date),
     getDailyPageData(date)
   ]);
 
   const hasReport = report?.kind === "daily";
+  const signals = hasReport ? await prisma.signal.findMany({ where: { stream: "daily", date }, orderBy: { sourceLine: "asc" }, select: { id: true, title: true, finalPool: true, suggestedPool: true, humanStatus: true } }) : [];
+  const tasks = hasReport ? await prisma.task.findMany({ where: { OR: [{ linkedReportId: date }, { linkedSignalId: { in: signals.map((s) => s.id) } }] }, select: { id: true, title: true, status: true } }) : [];
+  const read = hasReport && (await readUsageEvents(process.cwd())).some((e) => e.report_date === date && e.action === "read");
   const readingPack = pageData?.view.readingPack ?? [];
   const fivePart = hasReport ? report.fivePart : [];
   const practices = hasReport ? report.practices : [];
@@ -81,6 +88,8 @@ export default async function DailyReportDetailPage({ params }: PageProps) {
         <h3 className="mb-3 text-xl font-semibold text-foreground">五段式日报</h3>
         <FivePartSummary sections={fivePart} />
       </div>
+
+      {hasReport && <RetrospectivePanel date={date} signals={signals} tasks={tasks} read={read} />}
 
       <div>
         <h3 className="mb-3 text-xl font-semibold text-foreground">练习（只读）</h3>
