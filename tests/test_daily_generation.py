@@ -23,7 +23,7 @@ class FakeRuntime:
     def ensure(self):
         return self.ready
     def read(self):
-        return {"active": {"model": "pinned", "provider": "openai"}}
+        return {"active": {"model": "pinned", "provider": "openai", "fingerprint": "a" * 64, "cli_version": "0.177.4", "endpoint": "builtin:openai-official-default"}}
     def arguments(self, config, workspace, sandbox="workspace-write"):
         self.stage = Path(workspace)
         return ["fake-codex"]
@@ -81,6 +81,22 @@ class GenerationTests(unittest.TestCase):
         copies = list((w.daily / "revisions" / DATE).glob("*/report.md"))
         self.assertEqual(len(copies), 1)
         self.assertEqual(copies[0].read_text(), "legacy report")
+
+    def test_each_publication_and_attempt_bind_the_actual_runtime_and_code_version(self):
+        w = self.instance(importer=self.receipt)
+        w.recover(day=DATE, report_only=True)
+        job = w.load(DATE)
+        provenance = job["report"]["provenance"]
+        self.assertEqual(provenance["runtime_fingerprint"], "a" * 64)
+        self.assertEqual(provenance["model"], "pinned")
+        self.assertEqual(provenance["cli_version"], "0.177.4")
+        self.assertRegex(provenance["code_sha256"], r"^[a-f0-9]{64}$")
+        report = (w.daily / "active" / (DATE + "-report.md")).read_text()
+        self.assertIn("配置版本：" + "a" * 64, report)
+        link = json.loads((w.daily / "active" / (DATE + "-links.jsonl")).read_text())
+        self.assertEqual(link["configuration_version"], "a" * 64)
+        attempts = list((w.daily / "diagnostics" / DATE).glob("*.json"))
+        self.assertEqual(json.loads(attempts[0].read_text())["provenance"], provenance)
     def test_success_exit_with_no_annotation_is_failure_and_stage_cleaned(self):
         rt = FakeRuntime(lambda *_: SimpleNamespace(returncode=0, stdout="done", stderr="model: pinned\nprovider: openai\n"))
         w = self.instance(runtime=rt)

@@ -213,14 +213,23 @@ key(canonical_key), priority(P0/P1/P2/archive/drop), reading_pack_status(selecte
 """
 
 
-def render(day, generated_at, mode, states, links, directions):
+def publication_provenance(code, config):
+    files = ("scripts/lib/daily_generation.py", "scripts/lib/daily_jobs.py", "scripts/lib/daily_runtime.py", "scripts/lib/daily_sources.py",
+             "prompts/daily-ai-pm.md", "docs/source-policy.md", "docs/ingestion-normalization.md", "docs/focus-policy.md")
+    version = src.digest(b"\0".join(relative.encode() + b"\0" + (Path(code) / relative).read_bytes() for relative in files))
+    return {"runtime_fingerprint": config["fingerprint"], "model": config["model"], "provider": config["provider"],
+            "endpoint": config["endpoint"], "cli_version": config["cli_version"], "code_sha256": version}
+
+
+def render(day, generated_at, mode, states, links, directions, provenance):
     missing = [name for name, state in states.items() if state["status"] != "ok"]
     excluded = sum(r["duplicate_status"] in {"duplicate_7d", "duplicate_suppressed"} for r in links)
     status = f"ingest_mode=strict; manifest_ready=true; prefetch_host=terminal; aihot_items={states['aihot']['item_count']}; arxiv_items={states['arxiv']['item_count']}; github_items={states['github']['item_count']}; "
     status += "; ".join(name + "_supplement=" + ("ok" if states[name]["status"] == "ok" else "skipped_no_prefetch") for name in ("arxiv", "github"))
     status += f"; excluded_remaining_7d_dup={excluded}"
     methods = ", ".join(sorted({s.get("fetch_mode", "local_replay") for s in states.values() if s["status"] == "ok"}))
-    parts = ["# 今日 AI PM 行业雷达", f"报告日期：{day}\n实际生成时间：{generated_at}\n恢复方式：{mode} / {methods}\n缺失来源：{', '.join(missing) or '无'}", "## 1. 五段式日报", status]
+    parts = ["# 今日 AI PM 行业雷达", f"报告日期：{day}\n实际生成时间：{generated_at}\n恢复方式：{mode} / {methods}\n缺失来源：{', '.join(missing) or '无'}",
+             f"模型：{provenance['model']} / {provenance['provider']}\nCLI 版本：{provenance['cli_version']}\n配置版本：{provenance['runtime_fingerprint']}\n生成代码版本：{provenance['code_sha256']}", "## 1. 五段式日报", status]
     if any(s.get("fetch_mode") == "historical_snapshot_reconstruction" for s in states.values()):
         parts.append("历史快照重建仅依据当前 selected 快照中落入上游日报时间窗的可信条目，不能证明原始历史 selected 成员关系。")
     parts += ["**" + label + "**：" + directions[label] for label in LABELS]
@@ -283,6 +292,8 @@ def generate(worker, job, states, source_fingerprint):
             active = worker.runtime.read().get("active")
             if not active:
                 raise GenerationError("model")
+            provenance = publication_provenance(worker.code, active)
+            diagnostic["provenance"] = provenance
             try:
                 result = worker.runtime.run(worker.runtime.arguments(active, folder), input=_prompt(day), cwd=folder,
                                             capture_output=True, text=True, timeout=900, env=clean_env())
@@ -301,8 +312,10 @@ def generate(worker, job, states, source_fingerprint):
             except (ValueError, OSError) as exc:
                 raise GenerationError("invalid_annotations") from exc
             links = merge_annotations(facts, annotations, day)
+            for link in links:
+                link["configuration_version"] = provenance["runtime_fingerprint"]
             generated_at = src.timestamp()
-            report = render(day, generated_at, job["data_mode"], states, links, annotations["directions"])
+            report = render(day, generated_at, job["data_mode"], states, links, annotations["directions"], provenance)
             body = b"".join((json.dumps(row, ensure_ascii=False) + "\n").encode() for row in links)
             report_body = report.encode()
             # Re-verify source identity AFTER generation and before any live writes.
@@ -321,6 +334,7 @@ def generate(worker, job, states, source_fingerprint):
             src.atomic_write(active_path / (day + "-report.md"), report_body)
             report_state = job["report"]
             report_state.update(status="published", revision=report_state.get("revision", 0) + 1,
+                                provenance=provenance,
                                 source_fingerprint=source_fingerprint, generated_at=generated_at,
                                 links_sha256=src.digest(body), report_sha256=src.digest(report_body), error=None, next_retry_at=None)
             job["import"] = {"status": "pending", "attempts": 0}
