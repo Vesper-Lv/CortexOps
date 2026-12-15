@@ -104,6 +104,25 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(w.load(DATE)["report"]["status"], "failed")
         self.assertFalse((w.daily / "active" / (DATE + "-report.md")).exists())
 
+    def test_source_mutation_during_publication_runtime_check_cannot_publish(self):
+        rt = FakeRuntime()
+        imported = []
+        w = self.instance(runtime=rt, importer=lambda job: imported.append(job) or self.receipt(job))
+        checks = []
+        def ensure():
+            checks.append(True)
+            if len(checks) == 2:
+                raw = w.daily / "active" / (DATE + "-aihot-raw.json")
+                raw.write_bytes(raw.read_bytes() + b" ")
+            return True
+        rt.ensure = ensure
+        w.recover(day=DATE, report_only=True)
+        self.assertEqual(len(checks), 2)
+        self.assertEqual(w.load(DATE)["report"]["status"], "failed")
+        self.assertFalse((w.daily / "active" / (DATE + "-links.jsonl")).exists())
+        self.assertFalse((w.daily / "active" / (DATE + "-report.md")).exists())
+        self.assertEqual(imported, [])
+
     def test_generation_rejects_unapproved_or_unresolved_actual_model(self):
         root = self.root
         for index, metadata in enumerate(("model: unapproved-model\nprovider: openai\n", "",

@@ -313,6 +313,8 @@ def generate(worker, job, states, source_fingerprint):
             if not worker.prepare_publication(job, active):
                 diagnostic["status"] = "paused" if job["paused"] else job["report"]["status"]
                 return
+            if fingerprint(src.verify(worker.root, day)) != source_fingerprint:
+                raise GenerationError("source_changed")
             _version_previous(worker, job)
             active_path = worker.daily / "active"
             src.atomic_write(active_path / (day + "-links.jsonl"), body)
