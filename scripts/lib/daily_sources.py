@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
 
@@ -452,8 +452,8 @@ def _bootstrap_pages(root, receipt):
     pages = receipt.get("pages")
     if not isinstance(pages, list) or not pages:
         raise SourceError("cache", "snapshot receipt has no original pages")
-    items = []
-    for page in pages:
+    items, previous, used_tokens = [], None, set()
+    for number, page in enumerate(pages, 1):
         if not isinstance(page, dict):
             raise SourceError("cache", "invalid snapshot page receipt")
         path = (Path(root) / str(page.get("path", ""))).resolve()
@@ -467,10 +467,46 @@ def _bootstrap_pages(root, receipt):
         if digest(body) != page.get("sha256"):
             raise SourceError("cache", "snapshot original page checksum mismatch")
         value = json_body(body)
-        if not isinstance(value.get("items"), list) or value.get("asOf") != receipt.get("asOf"):
+        if (not isinstance(value.get("items"), list) or value.get("asOf") != receipt.get("asOf")
+                or value.get("cursor") != receipt.get("cursor") or value.get("fields") != "default"
+                or not isinstance(value.get("hasMore"), bool)):
             raise SourceError("cache", "snapshot original page identity mismatch")
+        more, next_page = value["hasMore"], value.get("nextPage")
+        if ((more and (not isinstance(next_page, str) or not next_page or next_page in used_tokens))
+                or (not more and next_page is not None)):
+            raise SourceError("cache", "snapshot original page has inconsistent terminal flags")
+        if more:
+            used_tokens.add(next_page)
+        url = page.get("url", "")
+        checked_url(url)
+        parsed = urlsplit(url)
+        query = parse_qsl(parsed.query, keep_blank_values=True)
+        expected = [("fields", "default"), ("limit", "1000")]
+        if previous:
+            if not previous["hasMore"]:
+                raise SourceError("cache", "snapshot contains pages after terminal page")
+            expected.append(("page", previous["nextPage"]))
+        if parsed.path != "/api/v1/selected/snapshot" or sorted(query) != sorted(expected):
+            raise SourceError("cache", "snapshot original continuation chain mismatch")
+        if number < len(pages) and not more:
+            raise SourceError("cache", "snapshot receipt continues after terminal page")
         items.extend(value["items"])
-    return items
+        previous = value
+    if receipt.get("complete") and previous["hasMore"]:
+        raise SourceError("cache", "snapshot receipt is complete before terminal page")
+    if not receipt.get("complete") and receipt.get("nextPage") != previous.get("nextPage"):
+        raise SourceError("cache", "snapshot pending continuation does not match original page")
+    return items, previous
+
+
+def _complete_bootstrap(path, receipt_path, receipt, items):
+    snapshot = {"schemaVersion": 1, "asOf": receipt["asOf"], "fields": "default", "cursor": receipt["cursor"],
+                "count": len(items), "hasMore": False, "nextPage": None, "items": items}
+    body = (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n").encode()
+    atomic_write(path, body)
+    receipt.update(complete=True, count=len(items), sha256=digest(body))
+    write_json(receipt_path, receipt)
+    return snapshot, receipt
 
 
 def _selected_bootstrap(root, client):
@@ -491,13 +527,15 @@ def _selected_bootstrap(root, client):
                 or snapshot.get("nextPage") is not None or snapshot.get("fields") != "default"
                 or snapshot.get("asOf") != receipt.get("asOf") or snapshot.get("cursor") != receipt.get("cursor")
                 or not isinstance(snapshot.get("items"), list) or len(snapshot["items"]) != receipt.get("count")
-                or snapshot["items"] != _bootstrap_pages(root, receipt)):
+                or snapshot["items"] != _bootstrap_pages(root, receipt)[0]):
             raise SourceError("cache", "snapshot bootstrap receipt/checksum mismatch")
         return snapshot, receipt
     if path.exists() and not receipt:
         raise SourceError("cache", "snapshot bootstrap has no complete receipt")
     receipt = receipt or {"complete": False, "pages": [], "nextPage": None}
-    items = _bootstrap_pages(root, receipt) if receipt["pages"] else []
+    items, last = _bootstrap_pages(root, receipt) if receipt["pages"] else ([], None)
+    if last is not None and not last["hasMore"]:
+        return _complete_bootstrap(path, receipt_path, receipt, items)
     seen = set()
     for _ in range(len(receipt["pages"]), 100):
         query = {"fields": "default", "limit": 1000}
@@ -518,6 +556,8 @@ def _selected_bootstrap(root, client):
         more, next_page = value["hasMore"], value.get("nextPage")
         if more and (not isinstance(next_page, str) or not next_page or next_page == receipt.get("nextPage")):
             raise SourceError("content", "snapshot missing next page")
+        if not more and next_page is not None:
+            raise SourceError("content", "snapshot terminal page has unexpected continuation")
         number = len(receipt["pages"]) + 1
         original = root / "state/daily/responses/selected-bootstrap" / f"page-{number:04d}.json"
         if original.exists() and original.read_bytes() != response.body:
@@ -530,13 +570,8 @@ def _selected_bootstrap(root, client):
         receipt["pages"].append({"path": str(original.relative_to(root)), "sha256": digest(response.body), "url": url})
         write_json(receipt_path, receipt)
         if not more:
-            snapshot = {"schemaVersion": 1, "asOf": receipt["asOf"], "fields": "default", "cursor": receipt["cursor"],
-                        "count": len(items), "hasMore": False, "nextPage": None, "items": items}
-            body = (json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n").encode()
-            atomic_write(path, body)
-            receipt.update(complete=True, count=len(items), sha256=digest(body))
-            write_json(receipt_path, receipt)
-            return snapshot, receipt
+            _bootstrap_pages(root, receipt)
+            return _complete_bootstrap(path, receipt_path, receipt, items)
     raise SourceError("content", "snapshot bootstrap exceeded 100 pages")
 
 

@@ -75,5 +75,56 @@ class SnapshotTests(unittest.TestCase):
         with self.assertRaises(src.SourceError):
             src._fetch_aihot(self.root, DAY, True, self.client())
 
+    def test_fresh_terminal_page_with_continuation_is_not_complete(self):
+        def page(url):
+            return {"schemaVersion": 1, "asOf": "2026-12-15T08:00:00Z", "fields": "default", "cursor": "bootstrap", "hasMore": False, "nextPage": "contradiction", "items": [self.item("one")]}
+        with self.assertRaises(src.SourceError):
+            src._selected_bootstrap(self.root, self.client(page))
+        self.assertFalse(src.read_json(self.cache / "aihot-selected-bootstrap.receipt.json", {}).get("complete", False))
+
+    def test_cached_original_page_cursor_and_terminal_flags_are_authoritative(self):
+        for field, value in (("cursor", "different-watermark"), ("hasMore", True), ("nextPage", "unexpected")):
+            with self.subTest(field=field):
+                self.cache_seed([self.item("one")])
+                receipt_path = self.cache / "aihot-selected-bootstrap.receipt.json"
+                receipt = src.read_json(receipt_path)
+                path = self.root / receipt["pages"][0]["path"]
+                page = src.read_json(path)
+                page[field] = value
+                src.write_json(path, page)
+                receipt["pages"][0]["sha256"] = src.digest(path.read_bytes())
+                src.write_json(receipt_path, receipt)
+                with self.assertRaises(src.SourceError):
+                    src._selected_bootstrap(self.root, self.client())
+                self.assertEqual(self.calls, [])
+
+    def test_terminal_page_receipt_is_finalized_after_crash_without_http(self):
+        self.cache_seed([self.item("one")])
+        receipt_path = self.cache / "aihot-selected-bootstrap.receipt.json"
+        receipt = src.read_json(receipt_path)
+        receipt.update(complete=False, nextPage=None)
+        receipt.pop("sha256")
+        receipt.pop("count")
+        src.write_json(receipt_path, receipt)
+        (self.cache / "aihot-selected-bootstrap.json").unlink()
+        client = src.HttpClient(self.cache, lambda *_: self.fail("terminal evidence must finalize without HTTP"))
+        snapshot, complete = src._selected_bootstrap(self.root, client)
+        self.assertTrue(complete["complete"])
+        self.assertEqual([row["id"] for row in snapshot["items"]], ["one"])
+        self.assertEqual(len(complete["pages"]), 1)
+
+    def test_cached_continuation_url_must_match_previous_original_token(self):
+        def pages(url):
+            first = "page=" not in url
+            return {"schemaVersion": 1, "asOf": "2026-12-15T08:00:00Z", "fields": "default", "cursor": "bootstrap", "hasMore": first, "nextPage": "actual-token" if first else None, "items": [self.item("one" if first else "two")]}
+        src._selected_bootstrap(self.root, self.client(pages))
+        receipt_path = self.cache / "aihot-selected-bootstrap.receipt.json"
+        receipt = src.read_json(receipt_path)
+        receipt["pages"][1]["url"] = "https://aihot.news/api/v1/selected/snapshot?fields=default&limit=1000&page=wrong-token"
+        src.write_json(receipt_path, receipt)
+        with self.assertRaises(src.SourceError):
+            src._selected_bootstrap(self.root, self.client())
+        self.assertEqual(self.calls, [])
+
 if __name__ == "__main__":
     unittest.main()
