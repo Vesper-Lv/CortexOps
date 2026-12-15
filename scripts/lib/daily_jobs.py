@@ -226,21 +226,29 @@ class Worker:
             raise ValueError("source-only and report-only conflict")
         try:
             with FileLock(self.locks_dir / "worker.lock"):
-                self._consume_controls()
-                paths = [self.jobs_dir / (day + ".json")] if day else list(self.jobs_dir.glob("*.json"))
-                today = src.utc_now().astimezone(src.SHANGHAI).date().isoformat()
-                paths.sort(key=lambda p: (p.stem != today, p.stem))
                 processed = []
-                for path in paths:
+                skipped = []
+                attempted = set()
+                while True:
+                    self._consume_controls()
+                    paths = [self.jobs_dir / (day + ".json")] if day else list(self.jobs_dir.glob("*.json"))
+                    paths = [path for path in paths if path.stem not in attempted]
+                    if not paths:
+                        break
+                    today = src.utc_now().astimezone(src.SHANGHAI).date().isoformat()
+                    path = min(paths, key=lambda p: (p.stem != today, p.stem))
+                    attempted.add(path.stem)
                     try:
                         with FileLock(self.locks_dir / (path.stem + ".lock")):
                             job = self.load(path.stem)
-                            if not job["paused"]:
+                            if job["paused"]:
+                                skipped.append({"date": job["date"], "reason": "paused"})
+                            else:
                                 self._recover_job(job, source_only, report_only)
                                 processed.append(job["date"])
                     except Busy:
-                        continue
-                return {"processed": processed}
+                        skipped.append({"date": path.stem, "reason": "locked"})
+                return {"processed": processed, "skipped": skipped}
         except Busy:
             return {"busy": True}
 
@@ -281,6 +289,7 @@ class Worker:
                 self.generator(self, job, states, current)
         except Exception as exc:
             # Runtime diagnostics are deliberately categorical, never echo CLI/config credentials.
+            report = job["report"]
             kind = getattr(exc, "kind", "generation")
             if kind in {"model", "auth", "quota"}:
                 self.runtime.failure(kind)
@@ -289,7 +298,26 @@ class Worker:
                 retry_failure(report, "generation failed: " + kind)
             self.save(job)
             return
-        self._import(job)
+        if self._published_valid(job):
+            self._import(job)
+
+    def prepare_publication(self, job, config):
+        # A model step is non-preemptive; controls take effect before live writes.
+        self._consume_controls()
+        latest = self.load(job["date"])
+        job.clear()
+        job.update(latest)
+        report = job["report"]
+        if job["paused"]:
+            report.update(status="pending", error="paused before publication")
+        elif not self.runtime.ensure():
+            report.update(status="waiting_model_confirmation", error="daily runtime requires model confirmation")
+        elif self.runtime.read().get("active") != config:
+            report.update(status="pending", error="approved runtime changed during generation")
+        else:
+            return True
+        self.save(job)
+        return False
 
     def _published_valid(self, job):
         report = job["report"]

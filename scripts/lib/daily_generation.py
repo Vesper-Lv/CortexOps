@@ -20,7 +20,7 @@ import xml.etree.ElementTree as ET
 
 from . import daily_sources as src
 from .daily_jobs import fingerprint
-from .daily_runtime import classify_failure, clean_env
+from .daily_runtime import classify_failure, clean_env, execution_model
 
 LABELS = ("行业信号", "工程信号", "研究信号", "工作流信号", "风险提示")
 TAGS = {"agent", "RAG", "eval", "AI coding", "multimodal", "workflow", "memory", "infra", "developer tool", "productivity", "research", "consumer AI", "enterprise AI", "security", "data", "UX", "business model", "2B", "B2B", "AI PM", "Vibe Coding", "product validation", "prototype", "ROI", "integration", "collaboration", "interview story", "LLM", "Product", "Development"}
@@ -291,6 +291,8 @@ def generate(worker, job, states, source_fingerprint):
             diagnostic["exit_code"] = result.returncode
             if result.returncode:
                 raise GenerationError(classify_failure(result.stdout + result.stderr))
+            if not execution_model(active, result.stdout + "\n" + result.stderr):
+                raise GenerationError("model")
             path = folder / "annotations.json"
             if not path.is_file() or path.stat().st_size > 5_000_000:
                 raise GenerationError("missing_or_oversized_annotations")
@@ -308,6 +310,9 @@ def generate(worker, job, states, source_fingerprint):
                 raise GenerationError("source_changed")
             if day not in report or any("**" + label + "**：" not in report for label in LABELS) or not body:
                 raise GenerationError("invalid_rendered_output")
+            if not worker.prepare_publication(job, active):
+                diagnostic["status"] = "paused" if job["paused"] else job["report"]["status"]
+                return
             _version_previous(worker, job)
             active_path = worker.daily / "active"
             src.atomic_write(active_path / (day + "-links.jsonl"), body)

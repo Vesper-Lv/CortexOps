@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import test_daily_jobs as fixtures
 
 CODE = Path(__file__).resolve().parents[1]
 CLI = CODE / "scripts/daily-jobs.py"
@@ -39,6 +40,42 @@ class CliTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue((self.root / "state/daily/jobs/2026-12-02.json").exists())
         self.assertFalse((self.root / "state/daily/responses").exists())
+
+    def test_paused_requested_run_reports_actual_unfinished_job_and_reason(self):
+        day = fixtures.DATE
+        self.assertEqual(self.cli("enqueue", day).returncode, 0)
+        self.assertEqual(self.cli("control", "pause", "--date", day, "--target", "job").returncode, 0)
+        result = self.cli("run", "--date", day, "--report-only")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        output = json.loads(result.stdout)
+        self.assertEqual(output["processed"], [])
+        self.assertEqual(output["skipped"], [{"date": day, "reason": "paused"}])
+        self.assertEqual(output["jobs"][0]["date"], day)
+        self.assertTrue(output["jobs"][0]["paused"])
+        self.assertEqual(output["jobs"][0]["report"]["status"], "pending")
+
+    def test_paused_source_only_run_succeeds_when_required_source_is_ready(self):
+        day = fixtures.DATE
+        fixtures.RecoveryTests.raw(self, day)
+        self.assertEqual(self.cli("run", "--date", day, "--source-only").returncode, 0)
+        self.cli("control", "pause", "--date", day, "--target", "job")
+        result = self.cli("run", "--date", day, "--source-only")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = json.loads(result.stdout)
+        self.assertEqual(len(output["jobs"]), 1)
+        self.assertTrue(output["jobs"][0]["paused"])
+        self.assertEqual(output["jobs"][0]["sources"]["aihot"]["status"], "ok")
+
+    def test_busy_requested_run_cannot_claim_unfinished_job_succeeded(self):
+        day = fixtures.DATE
+        self.cli("enqueue", day)
+        with fixtures.jobs.FileLock(self.root / "state/daily/locks/worker.lock"):
+            result = self.cli("run", "--date", day, "--report-only")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        output = json.loads(result.stdout)
+        self.assertTrue(output["busy"])
+        self.assertEqual(output["skipped"], [{"date": day, "reason": "worker_busy"}])
+        self.assertEqual(output["jobs"][0]["report"]["status"], "pending")
 
 if __name__ == "__main__":
     unittest.main()

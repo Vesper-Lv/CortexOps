@@ -62,10 +62,14 @@ def main(argv=None):
                 else:
                     worker.load(args.date)
             result = worker.recover(args.date, source_only=args.source_only, report_only=args.report_only)
-            states = [worker.load(day) for day in result.get("processed", [])]
+            if result.get("busy") and args.date:
+                result["skipped"] = [{"date": args.date, "reason": "worker_busy"}]
+            dates = [args.date] if args.date else list(dict.fromkeys(
+                result.get("processed", []) + [row["date"] for row in result.get("skipped", [])]))
+            states = [worker.load(day) for day in dates]
             result["jobs"] = states
             print(json.dumps(result, ensure_ascii=False, indent=2))
-            if result.get("busy"):
+            if result.get("busy") and not args.date:
                 return 0
             if args.source_only:
                 return 0 if all(job["sources"]["aihot"]["status"] == "ok" for job in states) else 1

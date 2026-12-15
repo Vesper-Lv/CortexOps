@@ -33,6 +33,20 @@ def classify_failure(output):
     return "transport"
 
 
+def execution_model(config, output):
+    """Require the CLI to report one actual, approved model and provider."""
+    models = {value.strip() for value in re.findall(r"(?m)^model:[ \t]*(.*)$", output)}
+    providers = {value.strip() for value in re.findall(r"(?m)^provider:[ \t]*(.*)$", output)}
+    if len(models) != 1 or providers != {"openai"} or config.get("provider") != "openai":
+        return None
+    model = next(iter(models))
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,150}", model):
+        return None
+    if config.get("model") and model != config["model"]:
+        return None
+    return model
+
+
 def mac_notification(message):
     script = "display notification " + json.dumps(message, ensure_ascii=False) + ' with title "CortexOps"'
     try:
@@ -46,7 +60,7 @@ class Runtime:
     def __init__(self, root, cli=None, model=None, run=None, notify=None):
         self.root = Path(root)
         self.path = self.root / "state/daily/runtime.json"
-        self.cli = str(cli or os.environ.get("CODEX_BIN") or shutil.which("codex") or Path.home() / ".local/bin/codex")
+        self.cli = str(cli or os.environ.get("CODEX_BIN") or ("codex" if shutil.which("codex") else Path.home() / ".local/bin/codex"))
         self.model = model
         self.run = run or subprocess.run
         self.notify = notify or mac_notification
@@ -63,15 +77,20 @@ class Runtime:
     def configuration(self, model=None):
         if model is not None and (not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,150}", model)):
             raise ValueError("invalid explicit model name")
-        binary = Path(self.cli).resolve()
-        identity = {"path": str(binary)}
+        selected = shutil.which(self.cli) if os.sep not in self.cli else self.cli
+        binary = Path(selected).resolve() if selected else None
+        identity = {"path": str(binary) if binary else None}
         try:
+            if binary is None:
+                raise FileNotFoundError("Codex CLI unavailable on PATH")
             stat = binary.stat()
             identity.update(size=stat.st_size, mtime_ns=stat.st_mtime_ns)
         except OSError:
             identity["missing"] = True
         try:
-            result = self.run([self.cli, "--version"], capture_output=True, text=True, timeout=15, env=clean_env())
+            if binary is None:
+                raise FileNotFoundError("Codex CLI unavailable on PATH")
+            result = self.run([str(binary), "--version"], capture_output=True, text=True, timeout=15, env=clean_env())
             match = re.search(r"\d+\.\d+\.\d+(?:[-+][\w.]+)?", result.stdout) if result.returncode == 0 else None
             version = match.group(0) if match else "unavailable"
         except (OSError, subprocess.SubprocessError):
@@ -82,7 +101,10 @@ class Runtime:
         return config
 
     def arguments(self, config, workspace, sandbox="workspace-write"):
-        args = [self.cli, "exec", "--ignore-user-config", "-C", str(workspace), "--sandbox", sandbox,
+        binary = config["cli_identity"]["path"]
+        if binary is None:
+            raise FileNotFoundError("Codex CLI unavailable on PATH")
+        args = [binary, "exec", "--ignore-user-config", "-C", str(workspace), "--sandbox", sandbox,
                 "--ephemeral", "--skip-git-repo-check", "-c", 'model_provider="openai"',
                 "-c", 'web_search="disabled"', "-c", "sandbox_workspace_write.network_access=false"]
         if config.get("model"):
@@ -98,12 +120,8 @@ class Runtime:
                 result = self.run(args, input=PROBE,
                                   capture_output=True, text=True, timeout=90, env=clean_env())
                 output = result.stdout + "\n" + result.stderr
-                match = re.search(r"(?m)^model:\s*([A-Za-z0-9][A-Za-z0-9._:/-]{0,150})\s*$", output)
-                provider = re.search(r"(?m)^provider:\s*(\S+)\s*$", output)
-                resolved = config.get("model") or (match.group(1) if match else None)
-                if provider and provider.group(1) != "openai":
-                    return False, "model", None
-                if match and config.get("model") and match.group(1) != config["model"]:
+                resolved = execution_model(config, output)
+                if result.returncode == 0 and not resolved:
                     return False, "model", None
                 if result.returncode == 0 and marker.is_file() and marker.read_text().strip() == "READY" and resolved:
                     return True, None, resolved

@@ -18,10 +18,12 @@ class FakeRuntime:
         self.hook = hook
         self.calls = 0
         self.kind = None
+        self.ready = True
+        self.metadata = "model: pinned\nprovider: openai\n"
     def ensure(self):
-        return True
+        return self.ready
     def read(self):
-        return {"active": {"model": "pinned"}}
+        return {"active": {"model": "pinned", "provider": "openai"}}
     def arguments(self, config, workspace, sandbox="workspace-write"):
         self.stage = Path(workspace)
         return ["fake-codex"]
@@ -34,7 +36,7 @@ class FakeRuntime:
         for fact in facts:
             annotation["items"].append({"key": fact["canonical_key"], "priority": "P1", "reading_pack_status": "selected", "suggested_pool": "engineering", "duplicate_status": "new", "novelty_reason": "", "practice_fit": "medium", "reason": "适合进一步验证。", "priority_rationale": "消息源有明确产品线索。", "pool_rationale": "与工程实践相关。", "content_tags": ["agent"], "read_reason": "了解来源事实。", "focus_direction": "观察证据边界。", "codex_summary": "需人工验证。"})
         sources.write_json(self.stage / "annotations.json", annotation)
-        return SimpleNamespace(returncode=0, stdout="done", stderr="")
+        return SimpleNamespace(returncode=0, stdout="done", stderr=self.metadata)
     def failure(self, kind):
         self.kind = kind
 
@@ -80,7 +82,7 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(len(copies), 1)
         self.assertEqual(copies[0].read_text(), "legacy report")
     def test_success_exit_with_no_annotation_is_failure_and_stage_cleaned(self):
-        rt = FakeRuntime(lambda *_: SimpleNamespace(returncode=0, stdout="done", stderr=""))
+        rt = FakeRuntime(lambda *_: SimpleNamespace(returncode=0, stdout="done", stderr="model: pinned\nprovider: openai\n"))
         w = self.instance(runtime=rt)
         w.recover(day=DATE, report_only=True)
         self.assertEqual(w.load(DATE)["report"]["status"], "failed")
@@ -101,6 +103,56 @@ class GenerationTests(unittest.TestCase):
         w.recover(day=DATE, report_only=True)
         self.assertEqual(w.load(DATE)["report"]["status"], "failed")
         self.assertFalse((w.daily / "active" / (DATE + "-report.md")).exists())
+
+    def test_generation_rejects_unapproved_or_unresolved_actual_model(self):
+        root = self.root
+        for index, metadata in enumerate(("model: unapproved-model\nprovider: openai\n", "",
+                         "model: pinned\n", "provider: openai\n",
+                         "model: pinned\nprovider: other\n")):
+            with self.subTest(metadata=metadata):
+                self.root = root / str(index)
+                rt = FakeRuntime()
+                rt.metadata = metadata
+                imported = []
+                w = self.instance(runtime=rt, importer=lambda job: imported.append(job) or self.receipt(job))
+                w.recover(day=DATE, report_only=True)
+                self.assertEqual(w.load(DATE)["report"]["status"], "waiting_model_confirmation")
+                self.assertEqual(rt.kind, "model")
+                self.assertFalse((w.daily / "active" / (DATE + "-links.jsonl")).exists())
+                self.assertFalse((w.daily / "active" / (DATE + "-report.md")).exists())
+                self.assertEqual(imported, [])
+
+    def test_pause_during_generation_prevents_publication_and_import(self):
+        rt = FakeRuntime()
+        imported = []
+        w = self.instance(runtime=rt, importer=lambda job: imported.append(job) or self.receipt(job))
+        original = rt.run
+        def pause(args, **kwargs):
+            result = original(args, **kwargs)
+            w.control("pause", DATE, "job")
+            return result
+        rt.run = pause
+        w.recover(day=DATE, report_only=True)
+        job = w.load(DATE)
+        self.assertTrue(job["paused"])
+        self.assertEqual(job["report"]["status"], "pending")
+        self.assertFalse((w.daily / "active" / (DATE + "-report.md")).exists())
+        self.assertEqual(imported, [])
+
+    def test_model_hold_during_generation_prevents_publication_and_import(self):
+        rt = FakeRuntime()
+        imported = []
+        w = self.instance(runtime=rt, importer=lambda job: imported.append(job) or self.receipt(job))
+        original = rt.run
+        def hold(args, **kwargs):
+            result = original(args, **kwargs)
+            rt.ready = False
+            return result
+        rt.run = hold
+        w.recover(day=DATE, report_only=True)
+        self.assertEqual(w.load(DATE)["report"]["status"], "waiting_model_confirmation")
+        self.assertFalse((w.daily / "active" / (DATE + "-report.md")).exists())
+        self.assertEqual(imported, [])
     def test_stage_has_only_target_raw_prior_seven_days_and_isolated_pools(self):
         def check(stage, options):
             names = [p.name for p in (stage / "state/daily/active").glob("*")]
@@ -110,7 +162,7 @@ class GenerationTests(unittest.TestCase):
             self.assertFalse((stage / "pools/product-inspiration.jsonl").read_text())
             self.assertIn("prompts/daily-ai-pm.md", options["input"])
             self.assertIn(DATE, options["input"])
-            return SimpleNamespace(returncode=0, stdout="", stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="model: pinned\nprovider: openai\n")
         w = self.instance(runtime=FakeRuntime(check))
         for day in ("2026-11-24", "2026-11-26", "2026-12-03"):
             (w.daily / "active" / (day + "-links.jsonl")).write_text(json.dumps({"date": day, "id": day}) + "\n")

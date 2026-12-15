@@ -121,6 +121,26 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(r.ensure())
         self.assertIsNone(r.read()["active"])
 
+    def test_explicit_probe_requires_positive_model_and_provider_metadata(self):
+        for index, metadata in enumerate(("", "model: requested\n", "provider: openai\n",
+                         "model: requested\nprovider: other\n",
+                         "model: requested\nmodel: substituted\nprovider: openai\n")):
+            with self.subTest(metadata=metadata):
+                r = self.instance(model="requested")
+                r.root = self.root / str(index)
+                r.path = r.root / "state/daily/runtime.json"
+                original = r.run
+                def incomplete(args, **kwargs):
+                    result = original(args, **kwargs)
+                    if "exec" in args:
+                        result.stderr = metadata
+                    return result
+                r.run = incomplete
+                self.assertFalse(r.ensure())
+                self.assertEqual(r.read()["status"], "waiting_model_confirmation")
+                self.assertIsNone(r.read()["active"])
+        self.assertEqual(len(self.notices), 5)
+
     def test_restarted_probe_preserves_candidate_until_confirmation(self):
         r = self.instance()
         r.ensure()
@@ -140,6 +160,31 @@ class RuntimeTests(unittest.TestCase):
         before = len([c for c in self.calls if "exec" in c[0]])
         self.assertTrue(r.approve(fp, "candidate", request_id="control123"))
         self.assertEqual(len([c for c in self.calls if "exec" in c[0]]), before)
+
+    def test_bare_cli_fingerprints_and_executes_path_selected_absolute_binary(self):
+        binaries = []
+        for name in ("first", "second"):
+            binary = self.root / name / "codex"
+            binary.parent.mkdir()
+            binary.write_text("#!/bin/sh\nexit 0\n")
+            binary.chmod(0o755)
+            binaries.append(str(binary.resolve()))
+        r = runtime.Runtime(self.root, cli="codex", model="requested", run=self.fake_run,
+                            notify=lambda message: self.notices.append(message) or {"ok": True})
+        with patch.dict(runtime.os.environ, {"PATH": str(Path(binaries[0]).parent)}):
+            self.assertTrue(r.ensure())
+        active = r.read()["active"]
+        self.assertEqual(active["cli_identity"]["path"], binaries[0])
+        self.assertTrue(all(args[0] == binaries[0] for args, _ in self.calls))
+        probes = len([args for args, _ in self.calls if "exec" in args])
+        with patch.dict(runtime.os.environ, {"PATH": str(Path(binaries[1]).parent)}):
+            self.assertEqual(r.arguments(active, self.root)[0], binaries[0])
+            self.assertFalse(r.ensure())
+        state = r.read()
+        self.assertEqual(state["candidate"]["cli_identity"]["path"], binaries[1])
+        self.assertEqual(state["candidate"]["cli_version"], active["cli_version"])
+        self.assertNotEqual(state["candidate"]["fingerprint"], active["fingerprint"])
+        self.assertEqual(len([args for args, _ in self.calls if "exec" in args]), probes)
 
 if __name__ == "__main__":
     unittest.main()

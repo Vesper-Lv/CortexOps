@@ -102,6 +102,39 @@ class RecoveryTests(unittest.TestCase):
         with jobs.FileLock(w.locks_dir / "worker.lock"):
             self.assertEqual(w.recover(source_only=True), {"busy": True})
 
+    def test_live_job_enqueued_during_recovery_takes_the_next_slot(self):
+        calls = []
+        today = sources.utc_now().astimezone(sources.SHANGHAI).date().isoformat()
+        def fetch(root, day, **kwargs):
+            calls.append(day)
+            self.raw(day)
+            if day == DATE:
+                w.enqueue(today)
+            return {"sources": sources.inspect_sources(root, day), "ready": True}
+        w = self.worker(fetch=fetch, runtime=HeldRuntime())
+        w.enqueue(DATE)
+        w.enqueue("2026-12-03")
+        result = w.recover()
+        self.assertEqual(calls, [DATE, today, "2026-12-03"])
+        self.assertEqual(result["processed"], calls)
+        self.assertTrue(all(w.load(day)["report"]["status"] == "waiting_model_confirmation" for day in calls))
+
+    def test_pause_submitted_during_one_job_applies_before_the_next_job(self):
+        calls = []
+        def fetch(root, day, **kwargs):
+            calls.append(day)
+            self.raw(day)
+            if day == DATE:
+                w.control("pause", "2026-12-03", "job")
+            return {"sources": sources.inspect_sources(root, day), "ready": True}
+        w = self.worker(fetch=fetch)
+        w.enqueue(DATE)
+        w.enqueue("2026-12-03")
+        result = w.recover(source_only=True)
+        self.assertEqual(calls, [DATE])
+        self.assertTrue(w.load("2026-12-03")["paused"])
+        self.assertEqual(result["skipped"], [{"date": "2026-12-03", "reason": "paused"}])
+
     def test_replayed_control_result_is_not_applied_again(self):
         w = self.worker()
         w.enqueue(DATE)
