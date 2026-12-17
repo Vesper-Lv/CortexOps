@@ -41,6 +41,8 @@ launchctl kickstart gui/$(id -u)/com.cortexops.daily-recovery
 
 成功来源不重复请求；模型恢复后先盘点，raw齐全就只生成。已完成且源未变的报告复用，不再次调用模型。`recover --report-only`不请求来源，`recover --source-only`不调用模型。失败/暂停/锁竞争分别显示，未完成状态不虚报成功。
 
+用户显式重试整个 job 时，worker 保存 `retry_failed_evidence`，下次正常恢复执行一次有请求数量上限的失败原文验证重查。登录、内容不足和跳转失败也会重查，已成功验证的证据和有效 raw 继续复用。暂停、source-only、report-only 和采集失败会保留该重试标记，采集成功后清除。普通自动恢复继续将静态验证失败留待人工处理。独立证据命令可用 `--retry-failed` 执行相同行为，`--refresh` 会重查全部原文结果。
+
 ## 发布、导入与实际使用
 
 每篇report/job/links/attempt绑定实际runtime指纹、模型、CLI及生成代码字节哈希。原始事实和摘要不改写；七天去重使用目标日期之前的数据，回放memory/pools隔离。发布标记最后写入；每日期同一SQLite transaction导入report与signals，提交前重验版本与两份SHA。

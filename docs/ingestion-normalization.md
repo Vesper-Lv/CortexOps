@@ -1056,13 +1056,21 @@ raw SHA-256 to two separate evidence objects.
   bootstrap using an exact upstream ID and matching original URL. The summary is
   copied verbatim, with `summary_origin=current_selected_metadata`, snapshot SHA,
   snapshot as-of time and receipt path. Missing matches remain pending with a
-  concrete unavailable reason. No historical membership is inferred from this.
+  concrete unavailable reason. The optional bootstrap is read only when a fact
+  needs enrichment. An invalid or missing receipt/body clears cached enrichment
+  into an explicit unavailable outcome, preserving the collected title/link, empty
+  summary and dated raw provenance. Valid source facts continue to publication.
+  Previously enriched summaries require intact receipts on every read. No
+  historical membership is inferred from this.
 - `original_verification.status` is `verified_content`, `unverified`,
   `transport_error`, `login_required`, `redirect_error`, `access_denied`,
   `content_unavailable`, `rate_limit` or `server_error`. Its actual `checked_at`
   is independent of the historical `published_at`. Receipts retain requested and
   final URLs, page title, HTTP result, content type, redirect chain, raw response
   and extraction hashes, bounded extracted text and a content-addressed receipt.
+  `resolution_evidence` records each attempted URL, system addresses, resolution
+  method, selected public addresses and the fixed public-DNS provider when used.
+  Resolution-only changes retain receipts without forcing another AI revision.
 - `verified_content` permits policy evaluation. Semantic disagreement between
   the discovered title/summary and extracted original content requires downgrade
   and an explanation. The model receives at most 4000 extracted characters per
@@ -1081,12 +1089,26 @@ with `--prepare-only` or perform bounded public-HTTPS original probes. Each
 `--max-requests` unit is one original-URL probe with at most four requests in its
 redirect chain. The API host allowlist stays scoped to source API calls. Original
 probes validate public destinations and pin resolved addresses before every HTTPS
-request. Article redirects stay on the original host, its `www` variant, or the
+request. A non-public system answer can use one HTTPS A lookup at the fixed
+`cloudflare-dns.com/dns-query` endpoint, TLS-pinned to `1.1.1.1`. The lookup is
+bounded to 16 KiB and 32 answer records, uses the existing 20-second connection
+timeout, follows no redirects and requires every returned A address to be public.
+Malformed answers and failed lookups remain explicit retryable transport errors.
+Literal non-public and local destinations are rejected before any fallback.
+Article redirects stay on the original host, its `www` variant, or the
 explicit `arxiv.org`/`export.arxiv.org` alias pair. An unknown cross-host target
 stays pending/manual and is recorded before any destination request. HTML is usable article evidence when useful text can be extracted.
 JSON/Atom API readiness continues to require its own source-specific validation.
-Aggregator permalinks cannot satisfy original-content verification.
+Aggregator permalinks and subdomains cannot satisfy original-content verification.
+Case, DNS trailing dots and `www` aliases are normalized before both initial and
+redirect aggregator checks. The receipt retains the exact requested URL.
 
 Normal recovery collects missing/due evidence before generating. Report-only
-recovery reads existing evidence without network access. Raw source bytes, prior
+recovery reads existing evidence without network access. An explicit job retry
+sets `retry_failed_evidence` until a bounded collection pass succeeds. That pass
+uses `retry_failed=True` to retry non-verified original outcomes, including
+static login/content/redirect failures, while reusing successful receipts.
+Source-only and report-only passes preserve the flag. Ordinary recovery keeps
+static failures for manual review. The CLI exposes the same action through
+`--retry-failed`; `--refresh` continues to recheck all outcomes. Raw source bytes, prior
 report revisions, manual decisions and publication-marker ordering are preserved.

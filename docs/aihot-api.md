@@ -47,6 +47,10 @@ recovered summary to current selected metadata and retain its actual cached
 fetch/as-of timestamps. The original dated raw bytes remain unchanged. The
 published v1 contract provides no per-item metadata route for these historical
 records. An unmatched item keeps its concrete pending/unavailable state.
+The optional metadata cache is consumed only for missing-summary enrichment.
+Invalid cache bodies or receipts become explicit unavailable metadata, and
+previously enriched summaries return to pending until their receipts validate.
+Collected records retain their title, original link and raw provenance.
 
 The separate original-content check may accept useful article HTML. Its public
 HTTPS destination policy leaves the API host allowlist unchanged. A readable

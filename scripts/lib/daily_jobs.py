@@ -210,6 +210,8 @@ class Worker:
         elif action in {"pause", "resume"}:
             job["paused"] = action == "pause"
         else:
+            if target == "job":
+                job["retry_failed_evidence"] = True
             if target in {"job", "sources", *src.NAMES}:
                 manifest_path = self.daily / "active" / (day + "-ingest-manifest.json")
                 manifest = src.read_json(manifest_path, {"date": day, "sources": {}})
@@ -267,8 +269,11 @@ class Worker:
         try:
             states = src.verify(self.root, day)
             if not report_only:
-                self.evidence_collector(self.root, day)
+                options = {"retry_failed": True} if job.get("retry_failed_evidence") else {}
+                self.evidence_collector(self.root, day, **options)
             evidence_fingerprint = ev.fingerprint(self.root, day)
+            if not report_only and job.pop("retry_failed_evidence", False):
+                self.save(job)
         except (ValueError, src.SourceError, OSError):
             job["report"].update(status="failed" if report_only else "pending", error="verified sources and intact evidence required")
             self.save(job)

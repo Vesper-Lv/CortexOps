@@ -17,6 +17,7 @@ def main(argv=None):
     parser.add_argument("--date", required=True)
     parser.add_argument("--max-requests", type=int, default=50)
     parser.add_argument("--refresh", action="store_true", help="explicitly recheck existing original evidence")
+    parser.add_argument("--retry-failed", action="store_true", help="explicitly retry non-verified originals while reusing successful evidence")
     parser.add_argument("--prepare-only", action="store_true", help="write pending and local metadata evidence without network calls")
     args = parser.parse_args(argv)
     try:
@@ -25,7 +26,7 @@ def main(argv=None):
             raise ValueError("max-requests must be 0..100")
         with FileLock(args.data_root / "state/daily/locks/worker.lock"), FileLock(args.data_root / "state/daily/locks" / (args.date + ".lock")):
             value = evidence.collect(args.data_root, args.date, max_requests=args.max_requests,
-                                     refresh=args.refresh, probe=not args.prepare_only)
+                                     refresh=args.refresh, probe=not args.prepare_only, retry_failed=args.retry_failed)
         print(json.dumps({"date": args.date, "facts": len(value["items"]),
                           "original_verification": dict(Counter(r["original_verification"]["status"] for r in value["items"].values())),
                           "metadata": dict(Counter(r["metadata_evidence"]["status"] for r in value["items"].values())),

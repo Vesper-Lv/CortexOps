@@ -15,11 +15,14 @@ from pathlib import Path
 import re
 import socket
 import ssl
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlencode, urljoin, urlsplit
 
 from . import daily_sources as src
 
 MAX_BODY = 2_000_000
+MAX_DNS_BODY = 16_384
+PUBLIC_DNS_HOST = "cloudflare-dns.com"
+PUBLIC_DNS_ADDRESS = "1.1.1.1"
 RETRYABLE = {"transport_error", "rate_limit", "server_error"}
 LIMITATION = "present_day_content_check_does_not_establish_historical_availability_or_selected_membership"
 
@@ -32,11 +35,33 @@ def value_hash(value):
     return src.digest(json.dumps(value, ensure_ascii=False, sort_keys=True).encode())
 
 
-def checked_destination(url, resolver=socket.getaddrinfo):
+def host_identity(url):
+    try:
+        return (urlsplit(url).hostname or "").encode("idna").decode("ascii").lower().removesuffix(".").removeprefix("www.")
+    except (ValueError, UnicodeError) as exc:
+        raise src.SourceError("redirect", "invalid original hostname") from exc
+
+
+def aggregator_destination(url):
+    host = host_identity(url)
+    return any(host == known or host.endswith("." + known) for known in src.HOST_GROUPS[0])
+
+
+def public_a_addresses(addresses):
+    try:
+        parsed = [ipaddress.ip_address(address) for address in addresses]
+    except ValueError as exc:
+        raise src.SourceError("transport", "public DNS returned a malformed address") from exc
+    if not parsed or any(not address.is_global or address.version != 4 for address in parsed):
+        raise src.SourceError("transport", "public DNS returned no usable all-public addresses")
+    return list(dict.fromkeys(str(address) for address in parsed))
+
+
+def checked_destination(url, resolver=socket.getaddrinfo, public_lookup=None, resolution=None):
     parsed = urlsplit(url)
     try:
         port = parsed.port
-        host = (parsed.hostname or "").encode("idna").decode("ascii")
+        host = (parsed.hostname or "").encode("idna").decode("ascii").lower().removesuffix(".")
     except (ValueError, UnicodeError) as exc:
         raise src.SourceError("redirect", "invalid original URL") from exc
     if (parsed.scheme != "https" or parsed.username or parsed.password or port not in (None, 443)
@@ -50,13 +75,26 @@ def checked_destination(url, resolver=socket.getaddrinfo):
         literal = None
     if literal is not None and not literal.is_global:
         raise src.SourceError("redirect", "original destination is not public")
+    if literal is None and (len(host) > 253 or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in host.split("."))):
+        raise src.SourceError("redirect", "invalid original hostname")
+    evidence = resolution if resolution is not None else {}
+    evidence.update(url=url, method="system", system_addresses=[], resolved_addresses=[])
     try:
         rows = resolver(host, 443, type=socket.SOCK_STREAM)
     except OSError as exc:
         raise src.SourceError("transport", "original destination DNS lookup failed") from exc
     addresses = list(dict.fromkeys(row[4][0] for row in rows))
-    if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
-        raise src.SourceError("redirect", "original destination resolved to a non-public address")
+    evidence["system_addresses"] = addresses
+    try:
+        parsed_addresses = [ipaddress.ip_address(address) for address in addresses]
+    except ValueError as exc:
+        raise src.SourceError("transport", "system DNS returned a malformed address") from exc
+    if not addresses:
+        raise src.SourceError("transport", "original destination DNS lookup returned no addresses")
+    if any(not address.is_global for address in parsed_addresses):
+        evidence.update(method="https_public_dns_a", provider="https://" + PUBLIC_DNS_HOST + "/dns-query")
+        addresses = public_a_addresses((public_lookup or public_dns_a)(host))
+    evidence["resolved_addresses"] = addresses
     return addresses
 
 
@@ -72,6 +110,29 @@ class PinnedHTTPSConnection(http.client.HTTPSConnection):
         except BaseException:
             connection.close()
             raise
+
+
+def public_dns_a(host):
+    """One bounded JSON A lookup over TLS to a fixed public provider address."""
+    connection = PinnedHTTPSConnection(PUBLIC_DNS_HOST, PUBLIC_DNS_ADDRESS)
+    try:
+        connection.request("GET", "/dns-query?" + urlencode({"name": host, "type": "A"}),
+                           headers={"Accept": "application/dns-json", "Accept-Encoding": "identity", "User-Agent": "CortexOps/1.0"})
+        response = connection.getresponse()
+        body = response.read(MAX_DNS_BODY + 1)
+        if response.status != 200 or len(body) > MAX_DNS_BODY or response.getheader("Content-Type", "").split(";", 1)[0].lower() != "application/dns-json":
+            raise src.SourceError("transport", "public DNS response is unavailable or exceeds its bounded JSON contract")
+        value = src.json_body(body)
+        answers = value.get("Answer", [])
+        if value.get("Status") != 0 or value.get("TC") or not isinstance(answers, list) or not 1 <= len(answers) <= 32:
+            raise src.SourceError("transport", "public DNS returned no complete bounded A answer")
+        if any(not isinstance(answer, dict) or answer.get("type") not in {1, 5} or not isinstance(answer.get("data"), str) for answer in answers):
+            raise src.SourceError("transport", "public DNS returned malformed A answers")
+        return public_a_addresses([answer["data"] for answer in answers if answer["type"] == 1])
+    except (OSError, http.client.HTTPException, src.SourceError) as exc:
+        raise src.SourceError("transport", "public DNS lookup failed: " + str(exc)) from exc
+    finally:
+        connection.close()
 
 
 def original_transport(url, addresses):
@@ -159,9 +220,10 @@ def extract_content(response):
 
 
 class OriginalClient:
-    def __init__(self, transport=None, resolver=None):
+    def __init__(self, transport=None, resolver=None, public_lookup=None):
         self.transport = transport or original_transport
         self.resolver = resolver or socket.getaddrinfo
+        self.public_lookup = public_lookup or public_dns_a
         self.last_body = None
 
     def probe(self, requested_url):
@@ -169,15 +231,17 @@ class OriginalClient:
         result = {"status": "unverified", "requested_url": requested_url, "final_url": None,
                   "checked_at": src.timestamp(), "http_status": None, "content_type": None,
                   "response_sha256": None, "page_title": "", "extracted_text": "", "extracted_sha256": None,
-                  "redirect_chain": [], "blocked_redirect_url": None, "historical_availability": "unknown", "historical_limitation": LIMITATION,
+                  "redirect_chain": [], "resolution_evidence": [], "blocked_redirect_url": None, "historical_availability": "unknown", "historical_limitation": LIMITATION,
                   "next_retry_at": None}
         url, seen = requested_url, set()
         retry_after = None
         try:
-            if urlsplit(requested_url).hostname in src.HOST_GROUPS[0]:
+            if aggregator_destination(requested_url):
                 raise src.SourceError("content", "aggregator_permalink_is_not_original_content")
             for hop in range(4):
-                addresses = checked_destination(url, self.resolver)
+                resolution = {}
+                result["resolution_evidence"].append(resolution)
+                addresses = checked_destination(url, self.resolver, self.public_lookup, resolution)
                 if url in seen:
                     raise src.SourceError("redirect", "original redirect loop")
                 seen.add(url)
@@ -191,15 +255,15 @@ class OriginalClient:
                     if hop == 3 or not response.headers.get("location"):
                         raise src.SourceError("redirect", "original redirect limit or missing Location")
                     target = urljoin(url, response.headers["location"])
-                    initial_host = (urlsplit(requested_url).hostname or "").removeprefix("www.")
-                    target_host = (urlsplit(target).hostname or "").removeprefix("www.")
+                    if aggregator_destination(target):
+                        result["blocked_redirect_url"] = target
+                        raise src.SourceError("content", "aggregator_redirect_is_not_original_content")
+                    initial_host = host_identity(requested_url)
+                    target_host = host_identity(target)
                     arxiv_aliases = {"arxiv.org", "export.arxiv.org"}
                     if target_host != initial_host and not {initial_host, target_host} <= arxiv_aliases:
                         result["blocked_redirect_url"] = target
                         raise src.SourceError("redirect", "untrusted_original_redirect_host")
-                    checked_destination(target, self.resolver)
-                    if urlsplit(target).hostname in src.HOST_GROUPS[0]:
-                        raise src.SourceError("content", "aggregator_redirect_is_not_original_content")
                     url = target
                     continue
                 if response.status == 200:
@@ -250,26 +314,32 @@ def load(root, day):
     value = src.read_json(path)
     if not isinstance(value, dict) or value.get("schema_version") != 1 or value.get("date") != day or not isinstance(value.get("items"), dict):
         raise src.SourceError("evidence", "invalid date evidence manifest")
-    snapshot = None
+    snapshot, snapshot_receipt, snapshot_error = {}, None, None
     if any(item.get("metadata_evidence", {}).get("status") == "verified" for item in value["items"].values() if isinstance(item, dict)):
-        snapshot, snapshot_receipt = _metadata_snapshot(root)
+        snapshot, snapshot_receipt, snapshot_error = _optional_metadata_snapshot(root)
     for item in value["items"].values():
         if not isinstance(item, dict) or item.get("evidence_sha256") != value_hash({k: v for k, v in item.items() if k != "evidence_sha256"}):
             raise src.SourceError("evidence", "evidence item checksum mismatch")
         _validate_receipt(root, item.get("original_verification", {}))
         metadata = item.get("metadata_evidence", {})
         if metadata.get("status") == "verified":
-            path = (Path(root) / metadata["snapshot_path"]).resolve()
-            expected = (Path(root) / "state/daily/http-cache/aihot-selected-bootstrap.json").resolve()
-            if path != expected or snapshot_receipt.get("sha256") != metadata.get("snapshot_sha256"):
-                raise src.SourceError("evidence", "metadata snapshot checksum mismatch")
-            candidate = snapshot.get(metadata.get("aihot_id"))
-            normalized = src.aihot_items({"items": [candidate]})[0] if candidate else None
-            if (not normalized or metadata.get("aihot_id") != item.get("aihot_id")
-                    or normalized["summary"] != metadata.get("summary") or normalized["url"] != metadata.get("original_url")
-                    or snapshot_receipt.get("asOf") != metadata.get("snapshot_as_of")
-                    or snapshot_receipt.get("fetched_at") != metadata.get("checked_at")):
-                raise src.SourceError("evidence", "metadata does not match receipted upstream item")
+            try:
+                if snapshot_receipt is None:
+                    raise src.SourceError("cache", snapshot_error or "local_snapshot_metadata_unavailable")
+                path = (Path(root) / metadata["snapshot_path"]).resolve()
+                expected = (Path(root) / "state/daily/http-cache/aihot-selected-bootstrap.json").resolve()
+                if path != expected or snapshot_receipt.get("sha256") != metadata.get("snapshot_sha256"):
+                    raise src.SourceError("evidence", "metadata snapshot checksum mismatch")
+                candidate = snapshot.get(metadata.get("aihot_id"))
+                normalized = src.aihot_items({"items": [candidate]})[0] if candidate else None
+                if (not normalized or metadata.get("aihot_id") != item.get("aihot_id")
+                        or normalized["summary"] != metadata.get("summary") or normalized["url"] != metadata.get("original_url")
+                        or snapshot_receipt.get("asOf") != metadata.get("snapshot_as_of")
+                        or snapshot_receipt.get("fetched_at") != metadata.get("checked_at")):
+                    raise src.SourceError("evidence", "metadata does not match receipted upstream item")
+            except (src.SourceError, KeyError, TypeError, ValueError) as exc:
+                item["metadata_evidence"] = _unavailable_metadata(str(exc))
+                item["evidence_sha256"] = value_hash({k: v for k, v in item.items() if k != "evidence_sha256"})
     return value
 
 
@@ -280,7 +350,7 @@ def fingerprint(root, day):
     meaningful = {}
     for key, item in value["items"].items():
         checked = {k: v for k, v in item["original_verification"].items()
-                   if k not in {"checked_at", "attempts", "next_retry_at", "receipt_path", "redirect_chain"}}
+                   if k not in {"checked_at", "attempts", "next_retry_at", "receipt_path", "redirect_chain", "resolution_evidence"}}
         meaningful[key] = {"original_url": item["original_url"], "raw_sha256": item["raw_sha256"],
                            "metadata_evidence": item["metadata_evidence"], "original_verification": checked}
     return value_hash(meaningful)
@@ -314,11 +384,32 @@ def fields(fact, item=None):
 
 def _metadata_snapshot(root):
     path = Path(root) / "state/daily/http-cache/aihot-selected-bootstrap.json"
-    receipt = src.read_json(path.with_suffix(".receipt.json"), {})
+    receipt_path = path.with_suffix(".receipt.json")
+    receipt = src.read_json(receipt_path)
+    if receipt is None and not receipt_path.exists() and not path.exists():
+        return {}, None
+    if not isinstance(receipt, dict):
+        raise src.SourceError("cache", "invalid or missing local snapshot metadata receipt")
     if not receipt.get("complete"):
         return {}, None
-    snapshot, receipt = src._selected_bootstrap(root, None)  # Complete-only local validation never fetches.
-    return {item.get("id"): item for item in snapshot["items"] if isinstance(item, dict)}, receipt
+    try:
+        snapshot, receipt = src._selected_bootstrap(root, None)  # Complete-only local validation never fetches.
+        return {item.get("id"): item for item in snapshot["items"] if isinstance(item, dict)}, receipt
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise src.SourceError("cache", "invalid local snapshot metadata structure") from exc
+
+
+def _optional_metadata_snapshot(root):
+    try:
+        snapshot, receipt = _metadata_snapshot(root)
+        return snapshot, receipt, None
+    except src.SourceError as exc:
+        return {}, None, "local_snapshot_metadata_invalid;" + str(exc)
+
+
+def _unavailable_metadata(reason=None):
+    return {"status": "unavailable", "reason": "missing_upstream_summary;" + (reason or "local_snapshot_metadata_unavailable;metadata_endpoint_not_documented"),
+            "checked_at": None, "attempts": 0, "next_retry_at": None}
 
 
 def _store_probe(root, client, checked):
@@ -336,14 +427,16 @@ def _store_probe(root, client, checked):
     return {**checked, "receipt_path": str(path.relative_to(root))}
 
 
-def collect(root, day, client=None, max_requests=50, refresh=False, probe=True):
+def collect(root, day, client=None, max_requests=50, refresh=False, probe=True, retry_failed=False):
     from .daily_generation import canonical, trusted_facts
     root = Path(root)
     states = src.verify(root, day)
     facts = trusted_facts(root, day, states, attach_evidence=False)
     previous = load(root, day)
     client = client or OriginalClient()
-    snapshot, snapshot_receipt = _metadata_snapshot(root)
+    snapshot, snapshot_receipt, snapshot_error = {}, None, None
+    if any(fact.get("aihot_id") and not fact["display_summary"] for fact in facts):
+        snapshot, snapshot_receipt, snapshot_error = _optional_metadata_snapshot(root)
     items, requests = {}, 0
     for fact in facts:
         key = fact["canonical_key"]
@@ -363,7 +456,7 @@ def collect(root, day, client=None, max_requests=50, refresh=False, probe=True):
                             "snapshot_receipt_path": "state/daily/http-cache/aihot-selected-bootstrap.receipt.json",
                             "aihot_id": fact["aihot_id"], "original_url": normalized["url"], "historical_limitation": LIMITATION}
             else:
-                metadata = {**metadata, "status": "unavailable", "reason": "missing_upstream_summary;local_snapshot_metadata_unavailable;metadata_endpoint_not_documented"}
+                metadata = _unavailable_metadata(snapshot_error)
         cache_path = root / "state/daily/evidence/url-cache" / (src.digest(key.encode()) + ".json")
         checked = old.get("original_verification") or defaults["original_verification"]
         cached = src.read_json(cache_path)
@@ -373,7 +466,8 @@ def collect(root, day, client=None, max_requests=50, refresh=False, probe=True):
         retry_at = checked.get("next_retry_at")
         retry_due = not retry_at or src.parse_time(retry_at) <= src.utc_now()
         needs = checked["status"] == "unverified" or checked["status"] in RETRYABLE and retry_due
-        if probe and requests < max_requests and (refresh or needs):
+        force_failed = retry_failed and checked["status"] != "verified_content"
+        if probe and requests < max_requests and (refresh or needs or force_failed):
             attempts = checked.get("attempts", 0) + 1
             checked = {**client.probe(fact["original_url"]), "attempts": attempts}
             if checked["status"] in RETRYABLE:
@@ -387,7 +481,7 @@ def collect(root, day, client=None, max_requests=50, refresh=False, probe=True):
         item["evidence_sha256"] = value_hash(item)
         items[key] = item
     value = {"schema_version": 1, "date": day, "items": items}
-    if value != previous:
+    if value != src.read_json(manifest_path(root, day)):
         path = manifest_path(root, day)
         if path.exists():
             old_body = path.read_bytes()

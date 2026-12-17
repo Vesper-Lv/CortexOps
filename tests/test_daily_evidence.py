@@ -60,6 +60,104 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(facts[0]["url_status"], "reachable")
         self.assertEqual(facts[0]["original_verification"], checked)
 
+    def test_synthetic_system_dns_uses_checked_public_fallback_and_records_resolution(self):
+        calls = []
+        lookup_calls = []
+        client = ev.OriginalClient(
+            resolver=lambda host, port, **kwargs: [
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("198.18.0.152", port)),
+                (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("fdfe:dcba:9876::140", port, 0, 0))],
+            public_lookup=lambda host: lookup_calls.append(host) or ["93.184.216.34", "1.1.1.1"],
+            transport=lambda url, addresses: calls.append((url, addresses)) or src.HttpResponse(200, {"Content-Type": "text/html"}, ARTICLE, url))
+        checked = client.probe("https://example.com/article")
+        self.assertEqual(checked["status"], "verified_content")
+        self.assertEqual(lookup_calls, ["example.com"])
+        self.assertEqual(calls, [("https://example.com/article", ["93.184.216.34", "1.1.1.1"])])
+        resolution = checked["resolution_evidence"][0]
+        self.assertEqual(resolution["method"], "https_public_dns_a")
+        self.assertEqual(resolution["provider"], "https://cloudflare-dns.com/dns-query")
+        self.assertEqual(resolution["system_addresses"], ["198.18.0.152", "fdfe:dcba:9876::140"])
+        self.assertEqual(resolution["resolved_addresses"], calls[0][1])
+
+    def test_public_system_dns_skips_fallback_and_resolution_changes_are_idempotent(self):
+        client = self.client()
+        client.public_lookup = lambda host: self.fail("public system answers require no fallback")
+        first = self.collect(client)
+        self.assertEqual(next(iter(first["items"].values()))["original_verification"]["resolution_evidence"][0]["method"], "system")
+        before = ev.fingerprint(self.root, DATE)
+        client.resolver = lambda host, port, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", port))]
+        ev.collect(self.root, DATE, client=client, refresh=True)
+        self.assertEqual(ev.fingerprint(self.root, DATE), before)
+
+    def test_nonpublic_or_malformed_dns_answers_never_reach_original_transport(self):
+        for addresses in (["10.0.0.1"], ["93.184.216.34", "127.0.0.1"], ["93.184.216.34", "bad-address"], ["::1"], ["2001:4860:4860::8888"], []):
+            with self.subTest(addresses=addresses):
+                client = ev.OriginalClient(
+                    resolver=lambda host, port, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("198.18.0.152", port))],
+                    public_lookup=lambda host: addresses,
+                    transport=lambda *_: self.fail("unsafe DNS answers must not be requested"))
+                checked = client.probe("https://example.com/article")
+                self.assertEqual(checked["status"], "transport_error")
+                self.assertIn("public DNS", checked["reason"])
+        malformed = ev.OriginalClient(
+            resolver=lambda host, port, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("bad-address", port))],
+            public_lookup=lambda host: self.fail("malformed system answers must fail explicitly"),
+            transport=lambda *_: self.fail("malformed system addresses must not be requested"))
+        self.assertEqual(malformed.probe("https://example.com/article")["status"], "transport_error")
+
+    def test_local_and_literal_private_urls_cannot_trigger_dns_fallback(self):
+        client = ev.OriginalClient(resolver=lambda *_a, **_k: self.fail("invalid destinations require no DNS"),
+                                   public_lookup=lambda *_: self.fail("invalid destinations require no public DNS"),
+                                   transport=lambda *_: self.fail("invalid destinations require no HTTP"))
+        for url in ("https://127.0.0.1/", "https://[::1]/", "https://localhost./", "https://x.local./", "https://x.internal/", "https://bad..example/", "https://example.com:444/"):
+            with self.subTest(url=url):
+                self.assertEqual(client.probe(url)["status"], "redirect_error")
+
+    def test_dns_fallback_failure_is_explicit_retryable_and_redirects_stay_checked(self):
+        def unavailable(host):
+            raise src.SourceError("transport", "public DNS lookup failed")
+        client = ev.OriginalClient(resolver=lambda host, port, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("198.18.0.152", port))],
+                                   public_lookup=unavailable, transport=lambda *_: self.fail("failed DNS cannot reach transport"))
+        checked = client.probe("https://example.com/article")
+        self.assertEqual(checked["status"], "transport_error")
+        self.assertIn("public DNS lookup failed", checked["reason"])
+        self.assertTrue(checked["next_retry_at"])
+        calls = []
+        client.public_lookup = lambda host: ["93.184.216.34"]
+        client.transport = lambda url, addresses: calls.append(url) or src.HttpResponse(302, {"Location": "https://unrelated.example.net/"}, b"", url)
+        checked = client.probe("https://example.com/article")
+        self.assertEqual(checked["reason"], "untrusted_original_redirect_host")
+        self.assertEqual(calls, ["https://example.com/article"])
+
+    def test_public_dns_https_is_fixed_pinned_bounded_and_validates_every_a_answer(self):
+        from unittest.mock import MagicMock
+        connection = MagicMock()
+        response = connection.getresponse.return_value
+        response.status = 200
+        response.getheader.return_value = "application/dns-json"
+        response.read.return_value = json.dumps({"Status": 0, "Answer": [{"type": 1, "data": "93.184.216.34"}, {"type": 1, "data": "1.1.1.1"}]}).encode()
+        with patch.object(ev, "PinnedHTTPSConnection", return_value=connection) as pinned:
+            self.assertEqual(ev.public_dns_a("example.com"), ["93.184.216.34", "1.1.1.1"])
+            pinned.assert_called_once_with("cloudflare-dns.com", "1.1.1.1")
+        args, kwargs = connection.request.call_args
+        self.assertEqual(args[:2], ("GET", "/dns-query?name=example.com&type=A"))
+        self.assertEqual(kwargs["headers"]["Accept"], "application/dns-json")
+        response.read.assert_called_once_with(ev.MAX_DNS_BODY + 1)
+        connection.close.assert_called_once()
+        for payload in ({"Status": 0, "Answer": [{"type": 1, "data": "93.184.216.34"}, {"type": 1, "data": "10.0.0.1"}]},
+                        {"Status": 0, "Answer": [{"type": 1, "data": "bad-address"}]}, {"Status": 3},
+                        {"Status": 0, "Answer": [{"type": 28, "data": "::1"}]},
+                        {"Status": 0, "Answer": [{"type": 1, "data": "93.184.216.34"}] * 33}):
+            with self.subTest(payload=payload), patch.object(ev, "PinnedHTTPSConnection", return_value=connection):
+                response.read.return_value = json.dumps(payload).encode()
+                with self.assertRaises(src.SourceError):
+                    ev.public_dns_a("example.com")
+        for status, body in ((302, b"{}"), (200, b"x" * (ev.MAX_DNS_BODY + 1)), (200, b"not json")):
+            with self.subTest(status=status, size=len(body)), patch.object(ev, "PinnedHTTPSConnection", return_value=connection):
+                response.status, response.read.return_value = status, body
+                with self.assertRaises(src.SourceError):
+                    ev.public_dns_a("example.com")
+
     def test_transport_login_loop_and_empty_content_have_concrete_outcomes(self):
         def failure(url, addresses):
             raise src.SourceError("transport", "offline")
@@ -89,8 +187,9 @@ class EvidenceTests(unittest.TestCase):
         for url in ("http://example.com/", "https://user:password@example.com/", "https://example.com:444/", "https://localhost/"):
             with self.subTest(url=url):
                 self.assertEqual(self.client(transport).probe(url)["status"], "redirect_error")
-        private = ev.OriginalClient(resolver=lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.1", 443))])
-        self.assertEqual(private.probe("https://example.com/")["status"], "redirect_error")
+        private = ev.OriginalClient(resolver=lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.1", 443))],
+                                   public_lookup=lambda host: [])
+        self.assertEqual(private.probe("https://example.com/")["status"], "transport_error")
         with self.assertRaises(src.SourceError):
             src.checked_url("https://example.com/article")
 
@@ -191,7 +290,7 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(success, repeated)
 
 
-    def test_local_receipted_metadata_enriches_only_exact_ids_and_original_urls(self):
+    def seed_missing_summary_metadata(self):
         self.require()
         self.raw()
         path = self.root / "state/daily/active" / (DATE + "-aihot-raw.json")
@@ -206,6 +305,10 @@ class EvidenceTests(unittest.TestCase):
         self.cache = self.root / "state/daily/http-cache"
         metadata = {**raw["items"][0], "summary": "Real current upstream summary"}
         snapshot_fixtures.SnapshotTests.cache_seed(self, [metadata])
+        return path, original, metadata
+
+    def test_local_receipted_metadata_enriches_only_exact_ids_and_original_urls(self):
+        path, original, metadata = self.seed_missing_summary_metadata()
         result = ev.collect(self.root, DATE, client=self.client(), probe=False)
         fact = gen.trusted_facts(self.root, DATE, src.verify(self.root, DATE))[0]
         self.assertEqual(fact["aihot_summary"], metadata["summary"])
@@ -222,6 +325,105 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(checked["status"], "content_unavailable")
         self.assertEqual(checked["reason"], "aggregator_permalink_is_not_original_content")
 
+    def test_aggregator_aliases_and_subdomains_are_rejected_before_resolution(self):
+        client = self.client(lambda *_: self.fail("aggregator content must never be requested"))
+        client.resolver = lambda *_a, **_k: self.fail("aggregator aliases require no resolution")
+        for host in ("www.aihot.news", "AIHOT.NEWS", "aihot.news.", "WWW.AIHOT.NEWS.", "mirror.aihot.news", "nested.mirror.aihot.news.", "www.aihot.virxact.com", "mirror.aihot.virxact.com."):
+            url = "https://" + host + "/items/actual-id"
+            with self.subTest(host=host):
+                checked = client.probe(url)
+                self.assertEqual(checked["status"], "content_unavailable")
+                self.assertEqual(checked["reason"], "aggregator_permalink_is_not_original_content")
+                self.assertEqual(checked["requested_url"], url)
+
+    def test_redirects_to_aggregator_aliases_are_rejected_before_destination_request(self):
+        for host in ("www.aihot.news", "AIHOT.NEWS.", "mirror.aihot.news", "www.aihot.virxact.com."):
+            calls = []
+            target = "https://" + host + "/items/actual-id"
+            def redirect(url, addresses):
+                calls.append(url)
+                return src.HttpResponse(302, {"Location": target}, b"", url)
+            with self.subTest(host=host):
+                checked = self.client(redirect).probe("https://example.com/article")
+                self.assertEqual(calls, ["https://example.com/article"])
+                self.assertEqual(checked["reason"], "aggregator_redirect_is_not_original_content")
+                self.assertEqual(checked["blocked_redirect_url"], target)
+
+    def test_corrupt_optional_metadata_does_not_block_complete_raw_worker_publication(self):
+        self.raw()
+        raw_path = self.root / "state/daily/active" / (DATE + "-aihot-raw.json")
+        original = raw_path.read_bytes()
+        receipt = self.root / "state/daily/http-cache/aihot-selected-bootstrap.receipt.json"
+        src.write_json(receipt, {"complete": True, "sha256": "missing-body"})
+        runtime = FakeRuntime()
+        worker = self.worker(runtime=runtime, evidence_collector=lambda root, day: ev.collect(root, day, client=self.client()))
+        worker.enqueue(DATE)
+        with patch.object(ev, "_metadata_snapshot", side_effect=AssertionError("complete raw facts do not consume metadata cache")):
+            worker.recover(DATE)
+        self.assertEqual(worker.load(DATE)["report"]["status"], "published")
+        link = json.loads((worker.daily / "active" / (DATE + "-links.jsonl")).read_text())
+        self.assertEqual(link["metadata_status"], "complete")
+        self.assertEqual(link["raw_sha256"], src.digest(original))
+        self.assertEqual(raw_path.read_bytes(), original)
+
+    def test_required_corrupt_metadata_keeps_missing_summary_visible_pending_and_idempotent(self):
+        self.raw()
+        raw_path = self.root / "state/daily/active" / (DATE + "-aihot-raw.json")
+        raw = src.read_json(raw_path)
+        raw["items"][0]["summary"] = ""
+        src.write_json(raw_path, raw)
+        manifest_path = raw_path.with_name(DATE + "-ingest-manifest.json")
+        manifest = src.read_json(manifest_path)
+        manifest["sources"]["aihot"]["sha256"] = src.digest(raw_path.read_bytes())
+        src.write_json(manifest_path, manifest)
+        original = raw_path.read_bytes()
+        receipt_path = self.root / "state/daily/http-cache/aihot-selected-bootstrap.receipt.json"
+        src.write_json(receipt_path, {"complete": True, "sha256": "missing-body"})
+        client = self.client()
+        first = ev.collect(self.root, DATE, client=client)
+        evidence_bytes = ev.manifest_path(self.root, DATE).read_bytes()
+        runtime = FakeRuntime()
+        worker = self.worker(runtime=runtime)
+        worker.enqueue(DATE)
+        worker.recover(DATE, report_only=True)
+        self.assertEqual(worker.load(DATE)["report"]["status"], "published")
+        link = json.loads((worker.daily / "active" / (DATE + "-links.jsonl")).read_text())
+        self.assertEqual(link["title"], raw["items"][0]["title"])
+        self.assertEqual(link["original_url"], raw["items"][0]["url"])
+        self.assertEqual(link["metadata_status"], "pending")
+        self.assertEqual(link["aihot_summary"], "")
+        self.assertEqual(link["aihot_summary_status"], "pending_metadata")
+        self.assertEqual(link["reading_pack_status"], "not_selected")
+        self.assertIn("local_snapshot_metadata_invalid", link["metadata_evidence"]["reason"])
+        self.assertIn("missing", link["metadata_evidence"]["reason"])
+        self.assertEqual(link["raw_sha256"], src.digest(original))
+        self.assertEqual(raw_path.read_bytes(), original)
+        self.assertEqual(ev.collect(self.root, DATE, client=client), first)
+        self.assertEqual(ev.manifest_path(self.root, DATE).read_bytes(), evidence_bytes)
+        for receipt in ([], None, {"complete": True, "sha256": "mismatch"}):
+            with self.subTest(receipt=receipt):
+                src.write_json(receipt_path, receipt)
+                pending = ev.collect(self.root, DATE, client=client)
+                self.assertEqual(next(iter(pending["items"].values()))["metadata_evidence"]["status"], "unavailable")
+
+    def test_previously_verified_metadata_loses_summary_when_cache_receipts_break(self):
+        self.seed_missing_summary_metadata()
+        ev.collect(self.root, DATE, client=self.client(), probe=False)
+        cache_receipt = src.read_json(self.cache / "aihot-selected-bootstrap.receipt.json")
+        (self.root / cache_receipt["pages"][0]["path"]).write_bytes(b"corrupt")
+        fact = gen.trusted_facts(self.root, DATE, src.verify(self.root, DATE))[0]
+        self.assertEqual(fact["metadata_status"], "pending")
+        self.assertEqual(fact["aihot_summary"], "")
+        self.assertEqual(fact["display_summary"], "")
+        self.assertEqual(fact["aihot_summary_status"], "pending_metadata")
+        self.assertIn("checksum mismatch", fact["metadata_evidence"]["reason"])
+        result = ev.collect(self.root, DATE, client=self.client(), probe=False)
+        persisted = src.read_json(ev.manifest_path(self.root, DATE))
+        self.assertEqual(result, persisted)
+        item = next(iter(persisted["items"].values()))
+        self.assertNotIn("summary", item["metadata_evidence"])
+        self.assertEqual(item["evidence_sha256"], ev.value_hash({k: v for k, v in item.items() if k != "evidence_sha256"}))
+
     def test_normal_worker_collects_evidence_and_report_only_never_probes(self):
         self.require()
         self.raw()
@@ -237,6 +439,117 @@ class EvidenceTests(unittest.TestCase):
         worker.recover(DATE, report_only=True)
         self.assertEqual(calls, [DATE])
 
+    def test_mismatched_metadata_is_discarded_and_item_checksums_remain_strict(self):
+        self.seed_missing_summary_metadata()
+        ev.collect(self.root, DATE, client=self.client(), probe=False)
+        path = ev.manifest_path(self.root, DATE)
+        value = src.read_json(path)
+        item = next(iter(value["items"].values()))
+        item["metadata_evidence"]["summary"] = "Unreceipted replacement summary"
+        item["evidence_sha256"] = ev.value_hash({k: v for k, v in item.items() if k != "evidence_sha256"})
+        src.write_json(path, value)
+        checked = next(iter(ev.load(self.root, DATE)["items"].values()))
+        self.assertEqual(checked["metadata_evidence"]["status"], "unavailable")
+        self.assertNotIn("summary", checked["metadata_evidence"])
+        self.assertIn("does not match receipted upstream item", checked["metadata_evidence"]["reason"])
+        fact = gen.trusted_facts(self.root, DATE, src.verify(self.root, DATE))[0]
+        self.assertEqual(fact["metadata_status"], "pending")
+        self.assertEqual(fact["display_summary"], "")
+        item["raw_sha256"] = "changed-source-hash"
+        src.write_json(path, value)
+        with self.assertRaisesRegex(src.SourceError, "item checksum mismatch"):
+            ev.load(self.root, DATE)
+        item["evidence_sha256"] = ev.value_hash({k: v for k, v in item.items() if k != "evidence_sha256"})
+        src.write_json(path, value)
+        with self.assertRaisesRegex(src.SourceError, "source binding mismatch"):
+            gen.trusted_facts(self.root, DATE, src.verify(self.root, DATE))
+
+    def test_failed_retry_request_survives_collection_failure(self):
+        self.raw()
+        def unavailable(*_args, **_kwargs):
+            raise src.SourceError("transport", "offline fixture")
+        worker = self.worker(runtime=FakeRuntime(), evidence_collector=unavailable)
+        worker.enqueue(DATE)
+        worker.control("retry", DATE, "job")
+        worker.recover(DATE)
+        self.assertTrue(worker.load(DATE)["retry_failed_evidence"])
+        self.assertEqual(worker.load(DATE)["report"]["status"], "pending")
+        worker.evidence_collector = lambda root, day, **kwargs: ev.collect(root, day, client=self.client(), **kwargs)
+        worker.recover(DATE)
+        self.assertNotIn("retry_failed_evidence", worker.load(DATE))
+        self.assertEqual(worker.load(DATE)["report"]["status"], "published")
+
+    def test_explicit_failed_retry_reuses_successful_evidence_and_valid_raw(self):
+        self.raw()
+        raw_path = self.root / "state/daily/active" / (DATE + "-aihot-raw.json")
+        raw = src.read_json(raw_path)
+        raw["items"].append({**raw["items"][0], "id": "a2", "url": "https://example.com/failed"})
+        src.write_json(raw_path, raw)
+        manifest_path = raw_path.with_name(DATE + "-ingest-manifest.json")
+        manifest = src.read_json(manifest_path)
+        manifest["sources"]["aihot"]["sha256"] = src.digest(raw_path.read_bytes())
+        src.write_json(manifest_path, manifest)
+        original = raw_path.read_bytes()
+        calls = []
+        def transport(url, addresses):
+            calls.append(url)
+            body = b"<html>Loading...</html>" if url.endswith("/failed") else ARTICLE
+            return src.HttpResponse(200, {"Content-Type": "text/html"}, body, url)
+        client = self.client(transport)
+        first = ev.collect(self.root, DATE, client=client)
+        successful = next(item["original_verification"] for item in first["items"].values() if item["original_verification"]["status"] == "verified_content")
+        calls.clear()
+        ev.collect(self.root, DATE, client=client)
+        self.assertEqual(calls, [])
+        before = ev.fingerprint(self.root, DATE)
+        retried = ev.collect(self.root, DATE, client=client, retry_failed=True)
+        self.assertEqual(calls, ["https://example.com/failed"])
+        self.assertEqual(ev.fingerprint(self.root, DATE), before)
+        self.assertEqual(next(item["original_verification"] for item in retried["items"].values() if item["original_verification"]["status"] == "verified_content"), successful)
+        self.assertEqual(raw_path.read_bytes(), original)
+
+    def test_job_retry_rechecks_static_original_failures_only_after_explicit_control(self):
+        self.raw()
+        raw_path = self.root / "state/daily/active" / (DATE + "-aihot-raw.json")
+        original = raw_path.read_bytes()
+        client = self.client(lambda url, addresses: src.HttpResponse(200, {"Content-Type": "text/html"}, b"<html>Loading...</html>", url))
+        ev.collect(self.root, DATE, client=client)
+        calls = []
+        client.transport = lambda url, addresses: calls.append(url) or src.HttpResponse(200, {"Content-Type": "text/html"}, ARTICLE, url)
+        def collector(root, day, **kwargs):
+            return ev.collect(root, day, client=client, **kwargs)
+        worker = self.worker(runtime=FakeRuntime(), evidence_collector=collector,
+                             fetch=lambda *_a, **_k: self.fail("valid raw must be reused"))
+        worker.enqueue(DATE)
+        worker.recover(DATE)
+        self.assertEqual(calls, [])
+        worker.control("retry", DATE, "job")
+        worker.recover(DATE, report_only=True)
+        self.assertTrue(worker.load(DATE)["retry_failed_evidence"])
+        worker.recover(DATE, source_only=True)
+        self.assertEqual(calls, [])
+        worker.recover(DATE)
+        self.assertEqual(calls, ["https://example.com/agent?utm_source=x"])
+        self.assertNotIn("retry_failed_evidence", worker.load(DATE))
+        self.assertEqual(next(iter(ev.load(self.root, DATE)["items"].values()))["original_verification"]["status"], "verified_content")
+        self.assertEqual(raw_path.read_bytes(), original)
+        worker.recover(DATE)
+        self.assertEqual(len(calls), 1)
+
+    def test_explicit_failed_retry_covers_login_redirect_and_early_transient_outcomes(self):
+        self.raw()
+        for response in (src.HttpResponse(200, {"Content-Type": "text/html"}, b'<title>Sign in</title><input type="password">', ""),
+                         src.HttpResponse(302, {"Location": "https://unrelated.example.net/"}, b"", ""),
+                         src.HttpResponse(503, {"Retry-After": "3600"}, b"down", "")):
+            with self.subTest(status=response.status):
+                ev.collect(self.root, DATE, client=self.client(lambda *_: response), refresh=True)
+                calls = []
+                client = self.client(lambda url, addresses: calls.append(url) or src.HttpResponse(200, {"Content-Type": "text/html"}, ARTICLE, url))
+                ev.collect(self.root, DATE, client=client)
+                self.assertEqual(calls, [])
+                ev.collect(self.root, DATE, client=client, retry_failed=True)
+                self.assertEqual(len(calls), 1)
+
     def test_identical_success_reprobe_preserves_meaningful_fingerprint(self):
         self.collect()
         before = ev.fingerprint(self.root, DATE)
@@ -251,7 +564,7 @@ class EvidenceTests(unittest.TestCase):
         self.raw()
         cli = self.code / "scripts/daily-evidence.py"
         result = subprocess.run([sys.executable, str(cli), "--data-root", str(self.root), "--date", DATE,
-                                 "--prepare-only"], capture_output=True, text=True)
+                                 "--prepare-only", "--retry-failed"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["original_verification"], {"unverified": 1})
         for extra in (["--date", "2026-11-29"], ["--date", DATE, "--max-requests", "-1"]):
