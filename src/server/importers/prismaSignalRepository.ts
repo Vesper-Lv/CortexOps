@@ -40,10 +40,22 @@ export function createSignalRepository(client: Pick<PrismaClient, "importRun" | 
   },
 
   async upsertCandidate(input: CandidateInput & { importRunId: string }) {
-    const { recordKey, humanStatus, finalPool, readingPackStatus, status, priority, ...rest } = input;
+    const { recordKey, humanStatus, finalPool, readingPackStatus, status, priority, reason, ...rest } = input;
+    const previous = await client.candidate.findUnique({ where: { recordKey } });
+    const reasonEdit = previous ? await client.auditLog.findFirst({
+      where: { entityType: "candidate", entityId: previous.id, action: "change_reason" },
+      select: { id: true }
+    }) : null;
+    if (previous && !reasonEdit) {
+      const refreshed = await client.candidate.updateMany({
+        where: { id: previous.id, updatedAt: previous.updatedAt },
+        data: { ...rest, reason }
+      });
+      if (refreshed.count > 0) return;
+    }
     await client.candidate.upsert({
       where: { recordKey },
-      create: { recordKey, humanStatus, finalPool, readingPackStatus, status, priority, ...rest },
+      create: { recordKey, humanStatus, finalPool, readingPackStatus, status, priority, reason, ...rest },
       update: { ...rest }
     });
   },

@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CandidateInput, SignalInput } from "@/server/importers/recordMapper";
 
-const { signalUpsert, signalFindUnique, signalUpdateMany, auditFindFirst, candidateUpsert, importRunCreate, importRunUpdate } = vi.hoisted(() => ({
+const { signalUpsert, signalFindUnique, signalUpdateMany, auditFindFirst, candidateUpsert, candidateFindUnique, candidateUpdateMany, importRunCreate, importRunUpdate } = vi.hoisted(() => ({
   signalUpsert: vi.fn(),
   signalFindUnique: vi.fn(),
   signalUpdateMany: vi.fn(),
   auditFindFirst: vi.fn(),
   candidateUpsert: vi.fn(),
+  candidateFindUnique: vi.fn(),
+  candidateUpdateMany: vi.fn(),
   importRunCreate: vi.fn(),
   importRunUpdate: vi.fn()
 }));
@@ -19,7 +21,7 @@ vi.mock("@/server/db", () => ({
     },
     signal: { upsert: signalUpsert, findUnique: signalFindUnique, updateMany: signalUpdateMany },
     auditLog: { findFirst: auditFindFirst },
-    candidate: { upsert: candidateUpsert }
+    candidate: { upsert: candidateUpsert, findUnique: candidateFindUnique, updateMany: candidateUpdateMany }
   }
 }));
 
@@ -100,6 +102,8 @@ describe("prismaSignalRepository", () => {
     signalUpdateMany.mockReset().mockResolvedValue({ count: 1 });
     auditFindFirst.mockReset().mockResolvedValue(null);
     candidateUpsert.mockReset().mockResolvedValue({});
+    candidateFindUnique.mockReset().mockResolvedValue(null);
+    candidateUpdateMany.mockReset().mockResolvedValue({ count: 1 });
     importRunCreate.mockReset().mockResolvedValue({ id: "run1" });
     importRunUpdate.mockReset().mockResolvedValue({});
   });
@@ -177,6 +181,32 @@ describe("prismaSignalRepository", () => {
     await prismaSignalRepository.upsertSignal(baseSignal({ priority: "P0", readingPackStatus: "selected", rawJson: "{\"revision\":2}" }));
     expect(signalUpdateMany).not.toHaveBeenCalled();
     expect(signalUpsert.mock.calls[0][0].update).not.toHaveProperty("readingPackStatus");
+  });
+
+  it("preserves an audited manual candidate reason while source content refreshes", async () => {
+    candidateFindUnique.mockResolvedValue({ id: "candidate", updatedAt: new Date() });
+    auditFindFirst.mockResolvedValue({ id: "reason-edit" });
+    await prismaSignalRepository.upsertCandidate(baseCandidate({ title: "New source title", reason: "New AI reason" }));
+    expect(candidateUpsert.mock.calls[0][0].update).not.toHaveProperty("reason");
+    expect(candidateUpsert.mock.calls[0][0].update.title).toBe("New source title");
+  });
+
+  it("refreshes untouched AI candidate reasons with an optimistic content update", async () => {
+    const updatedAt = new Date("2026-12-17T01:00:00Z");
+    candidateFindUnique.mockResolvedValue({ id: "candidate", updatedAt });
+    await prismaSignalRepository.upsertCandidate(baseCandidate({ reason: "New AI reason" }));
+    expect(candidateUpdateMany).toHaveBeenCalledWith({
+      where: { id: "candidate", updatedAt },
+      data: expect.objectContaining({ reason: "New AI reason" })
+    });
+    expect(candidateUpsert).not.toHaveBeenCalled();
+  });
+
+  it("preserves a concurrent reason edit when an optimistic candidate update loses its race", async () => {
+    candidateFindUnique.mockResolvedValue({ id: "candidate", updatedAt: new Date() });
+    candidateUpdateMany.mockResolvedValue({ count: 0 });
+    await prismaSignalRepository.upsertCandidate(baseCandidate({ reason: "New AI reason" }));
+    expect(candidateUpsert.mock.calls[0][0].update).not.toHaveProperty("reason");
   });
 
   it("seeds human-owned fields on candidate create", async () => {
