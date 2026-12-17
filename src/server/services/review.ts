@@ -1,5 +1,6 @@
 import type { Prisma, Signal } from "@prisma/client";
 import { prisma } from "@/server/db";
+import { nextSignalVersion } from "@/server/signalVersion";
 import { syncSignalToCandidate } from "@/server/services/candidateSync";
 import { assertValidPool } from "@/shared/poolOptions";
 import { computeStatusOnFinalize } from "@/shared/signalStatus";
@@ -105,11 +106,6 @@ async function reviewTransaction<T>(
   });
 }
 
-function nextReviewVersion(signal: Signal): Date {
-  // A same-millisecond write must still invalidate the reviewed version.
-  return new Date(Math.max(Date.now(), signal.updatedAt.getTime() + 1));
-}
-
 async function writeDraft(tx: Prisma.TransactionClient, signal: Signal, action: DraftAction) {
   const before: DraftState = {
     finalPool: signal.finalPool,
@@ -120,7 +116,7 @@ async function writeDraft(tx: Prisma.TransactionClient, signal: Signal, action: 
   if (JSON.stringify(before) === JSON.stringify(after)) return;
   await tx.signal.update({
     where: { id: signal.id },
-    data: { ...after, humanStatus: "pending", updatedAt: nextReviewVersion(signal) }
+    data: { ...after, humanStatus: "pending", updatedAt: nextSignalVersion(signal.updatedAt) }
   });
   await tx.auditLog.create({
     data: {
@@ -169,7 +165,7 @@ async function finalizeInTransaction(tx: Prisma.TransactionClient, signal: Signa
   const status = computeStatusOnFinalize(effectiveFinalPool);
   const before = { humanStatus: signal.humanStatus ?? "pending", finalPool: signal.finalPool, status: signal.status };
   const after = { humanStatus, finalPool: effectiveFinalPool, status };
-  await tx.signal.update({ where: { id: signal.id }, data: { ...after, updatedAt: nextReviewVersion(signal) } });
+  await tx.signal.update({ where: { id: signal.id }, data: { ...after, updatedAt: nextSignalVersion(signal.updatedAt) } });
   await tx.auditLog.create({
     data: { entityType: "signal", entityId: signal.id, action: "finalize", fromValue: JSON.stringify(before), toValue: JSON.stringify(after) }
   });

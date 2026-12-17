@@ -53,10 +53,12 @@ export default async function DailyReportDetailPage({ params }: PageProps) {
     select: { id: true, title: true, originalUrl: true, sourceUrl: true, aihotSummary: true, reason: true, rawJson: true, finalPool: true, suggestedPool: true, humanStatus: true }
   })).map(({ rawJson, aihotSummary, reason, ...signal }) => {
     const raw = parseSignalRaw(rawJson);
+    const metadataPending = raw.metadataStatus === "pending" || raw.summaryStatus === "pending_metadata";
     return {
       ...signal,
-      displaySummary: pickSummary(raw, aihotSummary, reason),
-      metadataPending: raw.metadataStatus === "pending" || raw.summaryStatus === "pending_metadata",
+      displaySummary: metadataPending ? "" : pickSummary(raw, aihotSummary, null),
+      reason,
+      metadataPending,
       sourceStatus: raw.sourceStatus ?? "unverified",
       sourceReason: raw.sourceReason,
       sourceCheckedAt: raw.sourceCheckedAt,

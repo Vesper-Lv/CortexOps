@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/server/db";
+import * as signalVersion from "@/server/signalVersion";
 import { setDailyReadingMembership, finalizeReviewedSignals, draftSignalEdit, finalizeSignal } from "@/server/services/review";
 import { createSignalRepository } from "@/server/importers/prismaSignalRepository";
+import { runImport } from "@/server/importers/runImport";
+import { moveCandidatePool, updateCandidatePriority, watchCandidate } from "@/server/services/candidatePools";
 import { mapToSignal } from "@/server/importers/recordMapper";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -10,6 +13,8 @@ import { getInboxToday } from "@/server/services/inboxView";
 
 const date = "2099-03-03";
 let runId: string;
+let extraRunIds: string[];
+let candidateIds: string[];
 let ids: string[];
 let recordKeys: string[];
 
@@ -23,16 +28,21 @@ async function signal(id: string, overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(async () => {
-  if (process.env.DATABASE_URL !== "file:/private/tmp/cortexops-dashboard-baseline.db") throw new Error("Isolated temporary database required");
-  runId = (await prisma.importRun.create({ data: {} })).id;
+  runId = "";
   ids = [];
   recordKeys = [];
+  extraRunIds = [];
+  candidateIds = [];
+  if (process.env.DATABASE_URL !== "file:/private/tmp/cortexops-dashboard-baseline.db") throw new Error("Isolated temporary database required");
+  runId = (await prisma.importRun.create({ data: {} })).id;
 });
 afterEach(async () => {
+  if (!runId) return;
+  await prisma.auditLog.deleteMany({ where: { entityType: "candidate", entityId: { in: candidateIds } } });
   await prisma.candidate.deleteMany({ where: { recordKey: { in: recordKeys.map((key) => `signal-sync:${key}`) } } });
   await prisma.auditLog.deleteMany({ where: { entityType: "signal", entityId: { in: ids } } });
-  await prisma.signal.deleteMany({ where: { id: { in: ids } } });
-  await prisma.importRun.delete({ where: { id: runId } });
+  await prisma.signal.deleteMany({ where: { OR: [{ id: { in: ids } }, { importRunId: { in: extraRunIds } }] } });
+  await prisma.importRun.deleteMany({ where: { id: { in: [runId, ...extraRunIds] } } });
 });
 
 describe("date-bound reading drafts and reviewed scope", () => {
@@ -126,6 +136,52 @@ describe("date-bound reading drafts and reviewed scope", () => {
     await Promise.all([finalizeReviewedSignals(date, ids, versions), finalizeReviewedSignals(date, ids, versions)]);
     expect(await finalizeReviewedSignals(date, ids, versions)).toBe(0);
     expect(await prisma.auditLog.count({ where: { entityId: { in: ids }, action: "finalize" } })).toBe(2);
+  });
+
+  it("invalidates a pending reviewed version on linked candidate priority, status and pool edits", async () => {
+    const row = await signal("linked");
+    await finalizeSignal(row.id);
+    await setDailyReadingMembership(date, [row.id], "selected");
+    const candidate = await prisma.candidate.findUniqueOrThrow({ where: { recordKey: `signal-sync:${row.recordKey}` } });
+    candidateIds.push(candidate.id);
+    const read = () => prisma.signal.findUniqueOrThrow({ where: { id: row.id } });
+    const pending = await read();
+
+    const failSync = vi.spyOn(signalVersion, "nextSignalVersion").mockImplementationOnce(() => {
+      throw new Error("Simulated linked Signal failure");
+    });
+    try {
+      await expect(updateCandidatePriority(candidate.id, "P0")).rejects.toThrow("Simulated linked Signal failure");
+      expect(await prisma.candidate.findUnique({ where: { id: candidate.id } })).toEqual(candidate);
+      expect(await prisma.auditLog.count({ where: { entityType: "candidate", entityId: candidate.id } })).toBe(0);
+      expect(await read()).toEqual(pending);
+    } finally {
+      failSync.mockRestore();
+    }
+
+    const clock = vi.spyOn(Date, "now").mockReturnValue(pending.updatedAt.getTime());
+    try {
+      await updateCandidatePriority(candidate.id, "P0");
+      const prioritized = await read();
+      expect(prioritized).toMatchObject({
+        priority: "P0", humanStatus: "pending", updatedAt: new Date(pending.updatedAt.getTime() + 1)
+      });
+      await expect(confirmReviewedReadingAction(date, [row.id], {
+        [row.id]: pending.updatedAt.toISOString()
+      })).rejects.toThrow(/重新审阅/);
+
+      await watchCandidate(candidate.id);
+      const watched = await read();
+      expect(watched).toMatchObject({
+        status: "watching", updatedAt: new Date(prioritized.updatedAt.getTime() + 1)
+      });
+      await moveCandidatePool(candidate.id, "knowledge_gap");
+      expect(await read()).toMatchObject({
+        finalPool: "knowledge_gap", humanStatus: "changed", updatedAt: new Date(watched.updatedAt.getTime() + 1)
+      });
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("repeated concurrent desired-state writes create one draft event", async () => {
@@ -225,5 +281,45 @@ describe("overlapping ordinary signal imports", () => {
     expect(await readSignal({ where: { recordKey: c.recordKey } })).toMatchObject({ ...expected, rawJson: c.rawJson });
     await repo.upsertSignal(c);
     expect(await readSignal({ where: { recordKey: c.recordKey } })).toMatchObject({ ...expected, rawJson: c.rawJson });
+  });
+});
+
+describe("ordinary import retry exhaustion", () => {
+  it.each([true, false])("finishes the run when an earlier row succeeded: %s", async (priorSuccess) => {
+    const blocked = await signal("blocked");
+    const repo = createSignalRepository(prisma);
+    const createRun = repo.createImportRun;
+    repo.createImportRun = async () => {
+      const run = await createRun();
+      extraRunIds.push(run.id);
+      return run;
+    };
+
+    const path = "test-ordinary-retries.jsonl";
+    const good = JSON.stringify({ id: `${runId}-good`, date });
+    const bad = JSON.stringify({ id: blocked.externalId, date, title: "Unwritten revision" });
+    const content = priorSuccess ? `${good}\n\n${bad}` : bad;
+    const writes = vi.spyOn(prisma.signal, "updateMany").mockResolvedValue({ count: 0 });
+    try {
+      const summary = await runImport({ repo, readFile: async () => content }, [
+        { stream: "daily", files: [{ path }] }
+      ]);
+      expect(writes).toHaveBeenCalledTimes(5);
+      expect(summary).toMatchObject({
+        importedSignals: priorSuccess ? 1 : 0,
+        errors: 1,
+        status: priorSuccess ? "partial" : "failed",
+        notes: `${path}#${priorSuccess ? 3 : 1}: signal changed during import`
+      });
+      const saved = await prisma.importRun.findUniqueOrThrow({ where: { id: summary.importRunId } });
+      expect(saved).toMatchObject({
+        status: summary.status, errors: 1, importedSignals: summary.importedSignals,
+        notes: summary.notes, finishedAt: expect.any(Date)
+      });
+      expect(await prisma.signal.count({ where: { importRunId: saved.id } })).toBe(summary.importedSignals);
+      expect(await prisma.signal.findUnique({ where: { id: blocked.id } })).toEqual(blocked);
+    } finally {
+      writes.mockRestore();
+    }
   });
 });

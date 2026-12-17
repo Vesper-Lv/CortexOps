@@ -6,12 +6,16 @@ import { mapToCandidate } from "@/server/importers/recordMapper";
 
 let runId: string;
 let candidateIds: string[];
+let setupPassed: boolean;
 beforeEach(async () => {
+  candidateIds = [];
+  setupPassed = false;
   if (process.env.DATABASE_URL !== "file:/private/tmp/cortexops-dashboard-baseline.db") throw new Error("Isolated temporary database required");
   runId = (await prisma.importRun.create({ data: {} })).id;
-  candidateIds = [];
+  setupPassed = true;
 });
 afterEach(async () => {
+  if (!setupPassed) return;
   await prisma.auditLog.deleteMany({ where: { entityType: "candidate", entityId: { in: candidateIds } } });
   await prisma.candidate.deleteMany({ where: { id: { in: candidateIds } } });
   await prisma.importRun.delete({ where: { id: runId } });

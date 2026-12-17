@@ -1,7 +1,8 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/server/db";
-import type { ImportRunCounts, SignalRepository } from "@/server/importers/runImport";
+import { SignalImportConflict, type ImportRunCounts, type SignalRepository } from "@/server/importers/runImport";
 import type { CandidateInput, SignalInput } from "@/server/importers/recordMapper";
+import { nextSignalVersion } from "@/server/signalVersion";
 import { parseSignalRaw } from "@/server/signalRaw";
 
 export function createSignalRepository(client: Pick<PrismaClient, "importRun" | "signal" | "candidate" | "auditLog">): SignalRepository {
@@ -42,13 +43,13 @@ export function createSignalRepository(client: Pick<PrismaClient, "importRun" | 
         data: {
           ...rest,
           ...(refreshAI ? { priority, readingPackStatus, finalPool } : {}),
-          updatedAt: new Date(Math.max(Date.now(), previous.updatedAt.getTime() + 1))
+          updatedAt: nextSignalVersion(previous.updatedAt)
         }
       });
       if (refreshed.count > 0) return;
       // Ownership can change after either a competing import or a human edit.
     }
-    throw new Error(`Signal changed during import: ${recordKey}`);
+    throw new SignalImportConflict("Signal changed during import");
   },
 
   async upsertCandidate(input: CandidateInput & { importRunId: string }) {

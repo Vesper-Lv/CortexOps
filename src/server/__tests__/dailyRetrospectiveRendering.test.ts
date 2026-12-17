@@ -12,23 +12,24 @@ import DailyReportDetailPage from "@/app/library/reports/[date]/page";
 import { RetrospectivePanel } from "@/components/library/retrospective-panel";
 
 beforeEach(() => vi.resetAllMocks());
-it("retains the historical date in Dashboard navigation and shows pending evidence without a fabricated summary", async () => {
+it.each([true, false])("shows persisted rationale for summaryless rows (metadata pending: %s)", async (pending) => {
   mocks.report.mockResolvedValue({ kind: "daily", fivePart: [], practices: [], sourceFile: "history.md" });
   mocks.data.mockResolvedValue({ view: { readingPack: [] } });
   mocks.usage.mockResolvedValue([]);
   mocks.tasks.mockResolvedValue([]);
-  mocks.signals.mockResolvedValue([{ id: "collected", title: "待核验记录", originalUrl: "https://example.com", sourceUrl: null, aihotSummary: "", reason: "判断原因应独立", rawJson: JSON.stringify({ display_summary: "", metadata_status: "pending", original_verification: { status: "unverified", checked_at: "2026-12-17T03:00:00Z" } }), finalPool: "archive", suggestedPool: "archive", humanStatus: "pending" }]);
+  mocks.signals.mockResolvedValue([{ id: "collected", title: "待核验记录", originalUrl: "https://example.com", sourceUrl: null, aihotSummary: "", reason: "判断原因应独立", rawJson: JSON.stringify({ display_summary: pending ? "过期的来源摘要" : undefined, metadata_status: pending ? "pending" : undefined, original_verification: { status: "unverified", checked_at: "2026-12-17T03:00:00Z" } }), finalPool: "archive", suggestedPool: "archive", humanStatus: "pending" }]);
   const html = renderToStaticMarkup(await DailyReportDetailPage({ params: Promise.resolve({ date: "2026-11-30" }) }));
   expect(html).toContain('href="/dashboard/today?date=2026-11-30"');
   expect(html).toContain("待核验记录");
-  expect(html).toContain("元数据待补全");
+  if (pending) expect(html).toContain("元数据待补全");
   expect(html).toContain("原文待核验 · unverified");
   expect(html).toContain("核验时间 2026-12-17T03:00:00Z");
   expect(html).toContain("来源摘要待补全");
-  expect(html).not.toContain("判断原因应独立");
+  expect(html).toContain("判断依据：判断原因应独立");
+  expect(html).not.toContain("过期的来源摘要");
 });
 it("identifies verified original-source evidence on retrospective entries", () => {
-  const html = renderToStaticMarkup(createElement(RetrospectivePanel, { date: "2026-11-30", read: false, tasks: [], signals: [{ id: "verified", title: "已核验记录", originalUrl: "https://example.com", sourceUrl: null, displaySummary: "原文摘要", finalPool: "archive", suggestedPool: "archive", humanStatus: "pending", metadataPending: false, sourceStatus: "verified_content" }] }));
+  const html = renderToStaticMarkup(createElement(RetrospectivePanel, { date: "2026-11-30", read: false, tasks: [], signals: [{ id: "verified", title: "已核验记录", originalUrl: "https://example.com", sourceUrl: null, displaySummary: "原文摘要", reason: null, finalPool: "archive", suggestedPool: "archive", humanStatus: "pending", metadataPending: false, sourceStatus: "verified_content" }] }));
   expect(html).toContain("原文内容已核验");
   expect(html).toContain("原文摘要");
 });

@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { nextSignalVersion } from "@/server/signalVersion";
 import { parseDailyReportMarkdown } from "@/server/importers/dailyReportParser";
 import { parseJsonlContent } from "@/server/importers/jsonlParser";
 import { mapToSignal } from "@/server/importers/recordMapper";
@@ -22,7 +23,16 @@ export async function importRecoveryDate(root: string, date: string, client: Pri
     const repo = createSignalRepository(tx);
     const run = await repo.createImportRun();
     // Retain old rows and their human/task history without presenting them as this revision.
-    await tx.signal.updateMany({ where: { stream: "daily", date, recordKey: { notIn: parsed.parsed.map((row) => `daily:${String(row.value.id)}`) } }, data: { stream: "daily_revision" } });
+    const superseded = await tx.signal.findMany({
+      where: { stream: "daily", date, recordKey: { notIn: [...ids].map((id) => `daily:${id}`) } },
+      select: { id: true, updatedAt: true }
+    });
+    for (const signal of superseded) {
+      await tx.signal.update({
+        where: { id: signal.id },
+        data: { stream: "daily_revision", updatedAt: nextSignalVersion(signal.updatedAt) }
+      });
+    }
     for (const row of parsed.parsed) {
       await repo.upsertSignal({ ...mapToSignal(row, { stream: "daily", sourceFile }), importRunId: run.id });
     }
