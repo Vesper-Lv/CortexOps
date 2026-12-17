@@ -173,7 +173,7 @@ class ArticleText(HTMLParser):
             self.focus += 1
         if tag == "title":
             self.title_depth += 1
-        if tag == "input" and attrs.get("type", "").lower() == "password":
+        if tag == "input" and (attrs.get("type") or "").lower() == "password":
             self.password = True
 
     def handle_endtag(self, tag):
@@ -202,10 +202,16 @@ def extract_content(response):
         text = response.body.decode(charset.group(1) if charset else "utf-8", errors="replace")
     except LookupError:
         return "content_unavailable", "unsupported_original_charset", "", ""
+    except UnicodeError:
+        return "content_unavailable", "malformed_original_content", "", ""
     title, password = "", False
     if kind != "text/plain":
         parser = ArticleText()
-        parser.feed(text)
+        try:
+            parser.feed(text)
+            parser.close()
+        except (AssertionError, ValueError):
+            return "content_unavailable", "malformed_original_content", "", ""
         title = " ".join(parser.title).strip()
         password = parser.password
         text = " ".join(parser.focus_parts or parser.parts)
@@ -292,8 +298,8 @@ def _safe_path(root, relative):
 def _validate_receipt(root, checked):
     path = checked.get("receipt_path")
     if not path:
-        if checked.get("status") == "verified_content":
-            raise src.SourceError("evidence", "verified original requires a receipt")
+        if checked.get("status") == "verified_content" or checked.get("response_sha256") is not None:
+            raise src.SourceError("evidence", "original response requires a receipt")
         return
     receipt = src.read_json(_safe_path(root, path))
     if not isinstance(receipt, dict) or receipt.get("verification") != {k: v for k, v in checked.items() if k != "receipt_path"}:
@@ -302,12 +308,14 @@ def _validate_receipt(root, checked):
         body = _safe_path(root, receipt["body_path"]).read_bytes()
         if src.digest(body) != checked.get("response_sha256"):
             raise src.SourceError("evidence", "original receipt body checksum mismatch")
+    elif checked.get("response_sha256") is not None:
+        raise src.SourceError("evidence", "original receipt body is missing")
     if checked.get("status") == "verified_content" and (not receipt.get("body_path") or not checked.get("extracted_text")
             or src.digest(checked["extracted_text"].encode()) != checked.get("extracted_sha256")):
         raise src.SourceError("evidence", "verified original has no matching extracted evidence")
 
 
-def load(root, day):
+def load(root, day, *, repairing=False):
     path = manifest_path(root, day)
     if not path.exists():
         return {"schema_version": 1, "date": day, "items": {}}
@@ -320,7 +328,10 @@ def load(root, day):
     for item in value["items"].values():
         if not isinstance(item, dict) or item.get("evidence_sha256") != value_hash({k: v for k, v in item.items() if k != "evidence_sha256"}):
             raise src.SourceError("evidence", "evidence item checksum mismatch")
-        _validate_receipt(root, item.get("original_verification", {}))
+        checked = item["original_verification"]
+        _validate_receipt(root, checked)
+        if not repairing and checked.get("requested_url") != item.get("original_url"):
+            raise src.SourceError("evidence", "original verification URL binding mismatch")
         metadata = item.get("metadata_evidence", {})
         if metadata.get("status") == "verified":
             try:
@@ -331,9 +342,10 @@ def load(root, day):
                 if path != expected or snapshot_receipt.get("sha256") != metadata.get("snapshot_sha256"):
                     raise src.SourceError("evidence", "metadata snapshot checksum mismatch")
                 candidate = snapshot.get(metadata.get("aihot_id"))
-                normalized = src.aihot_items({"items": [candidate]})[0] if candidate else None
+                normalized = _normalize_metadata(candidate)
                 if (not normalized or metadata.get("aihot_id") != item.get("aihot_id")
                         or normalized["summary"] != metadata.get("summary") or normalized["url"] != metadata.get("original_url")
+                        or normalized["publishedAt"] != metadata.get("published_at")
                         or snapshot_receipt.get("asOf") != metadata.get("snapshot_as_of")
                         or snapshot_receipt.get("fetched_at") != metadata.get("checked_at")):
                     raise src.SourceError("evidence", "metadata does not match receipted upstream item")
@@ -349,8 +361,12 @@ def fingerprint(root, day):
     value = load(root, day)
     meaningful = {}
     for key, item in value["items"].items():
-        checked = {k: v for k, v in item["original_verification"].items()
-                   if k not in {"checked_at", "attempts", "next_retry_at", "receipt_path", "redirect_chain", "resolution_evidence"}}
+        verification = item["original_verification"]
+        keys = ("status", "requested_url", "final_url", "http_status", "reason", "blocked_redirect_url")
+        # Body bytes remain in receipts. Selection uses the extracted title and text.
+        if verification["status"] == "verified_content":
+            keys += ("page_title", "extracted_sha256")
+        checked = {k: verification.get(k) for k in keys}
         meaningful[key] = {"original_url": item["original_url"], "raw_sha256": item["raw_sha256"],
                            "metadata_evidence": item["metadata_evidence"], "original_verification": checked}
     return value_hash(meaningful)
@@ -371,6 +387,8 @@ def fields(fact, item=None):
             raise src.SourceError("evidence", "evidence source binding mismatch")
         metadata = item["metadata_evidence"]
         checked = item["original_verification"]
+        if checked.get("requested_url") != fact["original_url"]:
+            raise src.SourceError("evidence", "original verification URL binding mismatch")
     complete = bool(fact["display_summary"] or metadata.get("summary"))
     result = {"metadata_status": "complete" if complete else "pending", "metadata_evidence": metadata,
               "original_verification": checked, "evidence_sha256": item.get("evidence_sha256") if item else None,
@@ -407,6 +425,15 @@ def _optional_metadata_snapshot(root):
         return {}, None, "local_snapshot_metadata_invalid;" + str(exc)
 
 
+def _normalize_metadata(candidate):
+    if candidate is None:
+        return None
+    normalized = src.aihot_items({"items": [candidate]})[0]
+    if normalized["publishedAt"] is not None:
+        src.parse_time(normalized["publishedAt"])
+    return normalized
+
+
 def _unavailable_metadata(reason=None):
     return {"status": "unavailable", "reason": "missing_upstream_summary;" + (reason or "local_snapshot_metadata_unavailable;metadata_endpoint_not_documented"),
             "checked_at": None, "attempts": 0, "next_retry_at": None}
@@ -432,16 +459,29 @@ def collect(root, day, client=None, max_requests=50, refresh=False, probe=True, 
     root = Path(root)
     states = src.verify(root, day)
     facts = trusted_facts(root, day, states, attach_evidence=False)
-    previous = load(root, day)
+    previous = load(root, day, repairing=True)
     client = client or OriginalClient()
     snapshot, snapshot_receipt, snapshot_error = {}, None, None
     if any(fact.get("aihot_id") and not fact["display_summary"] for fact in facts):
         snapshot, snapshot_receipt, snapshot_error = _optional_metadata_snapshot(root)
+
+    def cached_verification(fact):
+        url = fact["original_url"]
+        folder = root / "state/daily/evidence/url-cache"
+        path = folder / (src.digest(url.encode()) + ".json")
+        cached = src.read_json(path)
+        if cached is None and url != fact["canonical_key"]:
+            # A legacy canonical cache entry is reusable only for the exact request.
+            cached = src.read_json(folder / (src.digest(fact["canonical_key"].encode()) + ".json"))
+        return path, cached if cached and cached.get("requested_url") == url else None
+
     if retry_failed:
         def retry_order(fact):
             key = fact["canonical_key"]
             checked = previous["items"].get(key, {}).get("original_verification", {})
-            cached = src.read_json(root / "state/daily/evidence/url-cache" / (src.digest(key.encode()) + ".json"))
+            if checked.get("requested_url") != fact["original_url"]:
+                checked = {}
+            _, cached = cached_verification(fact)
             if cached and (cached.get("checked_at") or "") >= (checked.get("checked_at") or ""):
                 checked = cached
             return checked.get("attempts", 0), checked.get("checked_at") or "", key
@@ -459,7 +499,7 @@ def collect(root, day, client=None, max_requests=50, refresh=False, probe=True, 
             candidate = snapshot.get(fact["aihot_id"])
             metadata_error = snapshot_error
             try:
-                normalized = src.aihot_items({"items": [candidate]})[0] if candidate else None
+                normalized = _normalize_metadata(candidate)
             except (src.SourceError, KeyError, TypeError, ValueError) as exc:
                 normalized = None
                 metadata_error = "local_snapshot_item_invalid;" + str(exc)
@@ -472,9 +512,10 @@ def collect(root, day, client=None, max_requests=50, refresh=False, probe=True, 
                             "aihot_id": fact["aihot_id"], "original_url": normalized["url"], "historical_limitation": LIMITATION}
             else:
                 metadata = _unavailable_metadata(metadata_error)
-        cache_path = root / "state/daily/evidence/url-cache" / (src.digest(key.encode()) + ".json")
         checked = old.get("original_verification") or defaults["original_verification"]
-        cached = src.read_json(cache_path)
+        if checked.get("requested_url") != fact["original_url"]:
+            checked = defaults["original_verification"]
+        cache_path, cached = cached_verification(fact)
         if cached and (cached.get("checked_at") or "") >= (checked.get("checked_at") or ""):
             checked = cached
         _validate_receipt(root, checked)

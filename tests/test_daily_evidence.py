@@ -45,6 +45,101 @@ class EvidenceTests(unittest.TestCase):
         self.raw()
         return ev.collect(self.root, DATE, client=client or self.client(), **kwargs)
 
+    def set_original_url(self, day, url):
+        self.raw(day)
+        active = self.root / "state/daily/active"
+        path = active / (day + "-aihot-raw.json")
+        raw = src.read_json(path)
+        raw["items"][0]["url"] = url
+        src.write_json(path, raw)
+        manifest_path = active / (day + "-ingest-manifest.json")
+        manifest = src.read_json(manifest_path)
+        manifest["sources"]["aihot"]["sha256"] = src.digest(path.read_bytes())
+        src.write_json(manifest_path, manifest)
+
+    def test_malformed_html_receipts_do_not_stop_worker_processing(self):
+        days = (DATE, "2026-12-03", "2026-12-04")
+        bodies = (b"<input type>" + ARTICLE, b"<![bogus]>" + ARTICLE, b"<input type>")
+        by_url = {}
+        for day, body in zip(days, bodies):
+            url = "https://example.com/" + day
+            self.set_original_url(day, url)
+            by_url[url] = body
+        client = self.client(lambda u, a: src.HttpResponse(200, {"Content-Type": "text/html"}, by_url[u], u))
+        visited = []
+        def collect(root, day):
+            ev.collect(root, day, client=client)
+        worker = self.worker(runtime=FakeRuntime(), evidence_collector=collect,
+                             generator=lambda w, job, *_: visited.append(job["date"]))
+        for day in days:
+            worker.enqueue(day)
+        worker.recover()
+        self.assertEqual(visited, list(days))
+        outcomes = ("useful_original_content_extracted", "malformed_original_content",
+                    "insufficient_extractable_original_content")
+        for day, body, outcome in zip(days, bodies, outcomes):
+            checked = next(iter(ev.load(self.root, day)["items"].values()))["original_verification"]
+            self.assertEqual(checked["reason"], outcome)
+            self.assertEqual(checked["response_sha256"], src.digest(body))
+            self.assertTrue((self.root / checked["receipt_path"]).is_file())
+
+    def test_verification_identity_keeps_arxiv_versions_and_request_queries(self):
+        cases = (
+            (DATE, "https://arxiv.org/abs/2410.01234v1"),
+            ("2026-12-03", "https://arxiv.org/abs/2410.01234v2"),
+            ("2026-12-04", "https://arxiv.org/abs/2410.01234v2"),
+            ("2026-12-05", "https://example.com/article?id=1&id=2"),
+            ("2026-12-06", "https://example.com/article?id=2&id=1"),
+        )
+        calls = []
+        def transport(url, _addresses):
+            calls.append(url)
+            status = 403 if url.endswith("v2") else 200
+            return src.HttpResponse(status, {"Content-Type": "text/html"}, ARTICLE, url)
+        client = self.client(transport)
+        checks = []
+        for day, url in cases:
+            self.set_original_url(day, url)
+            ev.collect(self.root, day, client=client)
+            fact = gen.trusted_facts(self.root, day, src.verify(self.root, day))[0]
+            checks.append(fact["original_verification"])
+            self.assertEqual(fact["original_verification"]["requested_url"], url)
+        self.assertEqual(calls, [cases[i][1] for i in (0, 1, 3, 4)])
+        self.assertEqual(gen.canonical(cases[0][1]), gen.canonical(cases[1][1]))
+        self.assertEqual(gen.canonical(cases[3][1]), gen.canonical(cases[4][1]))
+        self.assertEqual(checks[1]["status"], "access_denied")
+        self.assertEqual(checks[1], checks[2])
+
+        day = cases[1][0]
+        path = ev.manifest_path(self.root, day)
+        manifest = src.read_json(path)
+        item = next(iter(manifest["items"].values()))
+        item["original_verification"] = checks[0]
+        item["evidence_sha256"] = ev.value_hash({k: v for k, v in item.items() if k != "evidence_sha256"})
+        src.write_json(path, manifest)
+        with self.assertRaisesRegex(src.SourceError, "URL binding mismatch"):
+            gen.trusted_facts(self.root, day, src.verify(self.root, day))
+        repaired = ev.collect(self.root, day, client=client)
+        self.assertEqual(next(iter(repaired["items"].values()))["original_verification"], checks[1])
+
+    def test_legacy_cache_reuses_success_only_for_identical_request(self):
+        url = "https://arxiv.org/abs/2410.01234v1"
+        self.set_original_url(DATE, url)
+        first = ev.collect(self.root, DATE, client=self.client())
+        checked = next(iter(first["items"].values()))["original_verification"]
+        cache = self.root / "state/daily/evidence/url-cache"
+        fresh_path = cache / (src.digest(url.encode()) + ".json")
+        legacy_path = cache / (src.digest(gen.canonical(url).encode()) + ".json")
+        fresh_path.rename(legacy_path)
+        day = "2026-12-03"
+        self.set_original_url(day, url)
+        client = self.client(lambda *_: self.fail("same request must reuse legacy successful evidence"))
+        reused = ev.collect(self.root, day, client=client)
+        self.assertEqual(next(iter(reused["items"].values()))["original_verification"], checked)
+        self.set_original_url(day, url.replace("v1", "v2"))
+        pending = ev.collect(self.root, day, probe=False)
+        self.assertEqual(next(iter(pending["items"].values()))["original_verification"]["status"], "unverified")
+
     def test_useful_html_is_original_evidence_but_invalid_as_api_json(self):
         value = self.collect()
         item = next(iter(value["items"].values()))
@@ -309,8 +404,9 @@ class EvidenceTests(unittest.TestCase):
 
     def test_malformed_matching_snapshot_item_keeps_raw_record_pending(self):
         path, original, metadata = self.seed_missing_summary_metadata()
-        for field, value in (("title", None), ("summary", 42)):
-            with self.subTest(field=field):
+        for field, value in (("title", None), ("summary", 42), ("publishedAt", {"bad": True}),
+                             ("publishedAt", "2026-02-30"), ("publishedAt", "")):
+            with self.subTest(field=field, value=value):
                 snapshot_fixtures.SnapshotTests.cache_seed(self, [{**metadata, field: value}])
                 result = ev.collect(self.root, DATE, client=self.client(), probe=False)
                 item = next(iter(result["items"].values()))
@@ -320,6 +416,33 @@ class EvidenceTests(unittest.TestCase):
                 self.assertEqual(fact["metadata_status"], "pending")
                 self.assertEqual(fact["aihot_summary"], "")
                 self.assertEqual(path.read_bytes(), original)
+
+    def test_optional_publication_date_is_bound_to_upstream_on_reload(self):
+        path, _, metadata = self.seed_missing_summary_metadata()
+        raw = src.read_json(path)
+        del raw["items"][0]["publishedAt"]
+        src.write_json(path, raw)
+        manifest_path = path.with_name(DATE + "-ingest-manifest.json")
+        manifest = src.read_json(manifest_path)
+        manifest["sources"]["aihot"]["sha256"] = src.digest(path.read_bytes())
+        src.write_json(manifest_path, manifest)
+        for date in (None, "2026-12-02", "2026-12-02T08:00:00Z"):
+            with self.subTest(date=date):
+                snapshot_fixtures.SnapshotTests.cache_seed(self, [{**metadata, "publishedAt": date}])
+                ev.collect(self.root, DATE, client=self.client(), probe=False)
+                states = src.verify(self.root, DATE)
+                fact = gen.trusted_facts(self.root, DATE, states)[0]
+                self.assertEqual(fact["published_at"], date)
+                self.assertEqual(fact["metadata_status"], "complete")
+                evidence_path = ev.manifest_path(self.root, DATE)
+                evidence = src.read_json(evidence_path)
+                item = next(iter(evidence["items"].values()))
+                item["metadata_evidence"]["published_at"] = "2026-12-01"
+                item["evidence_sha256"] = ev.value_hash({k: v for k, v in item.items() if k != "evidence_sha256"})
+                src.write_json(evidence_path, evidence)
+                fact = gen.trusted_facts(self.root, DATE, states)[0]
+                self.assertIsNone(fact["published_at"])
+                self.assertEqual(fact["metadata_status"], "pending")
 
     def test_malformed_optional_snapshot_receipt_keeps_pending_record_visible(self):
         path, original, _metadata = self.seed_missing_summary_metadata()
@@ -606,6 +729,42 @@ class EvidenceTests(unittest.TestCase):
             ev.collect(self.root, DATE, client=self.client(), refresh=True)
         self.assertEqual(ev.fingerprint(self.root, DATE), before)
         self.assertNotEqual(ev.receipt_fingerprint(self.root, DATE), receipts)
+
+    def test_successful_title_changes_matter_but_unextracted_markup_does_not(self):
+        self.collect()
+        before = ev.fingerprint(self.root, DATE)
+        receipts = ev.receipt_fingerprint(self.root, DATE)
+        def refresh(body):
+            client = self.client(lambda u, a: src.HttpResponse(200, {"Content-Type": "text/html"}, body, u))
+            ev.collect(self.root, DATE, client=client, refresh=True)
+        refresh(ARTICLE + b"<!-- request-id: 42 -->")
+        self.assertEqual(ev.fingerprint(self.root, DATE), before)
+        self.assertNotEqual(ev.receipt_fingerprint(self.root, DATE), receipts)
+        refresh(ARTICLE.replace(b"Agent workflow engineering", b"New article title"))
+        self.assertNotEqual(ev.fingerprint(self.root, DATE), before)
+
+    def test_due_503_retry_with_new_error_body_does_not_regenerate(self):
+        self.raw()
+        now = datetime.now(timezone.utc)
+        bodies = iter((b"request-id: one", b"request-id: two"))
+        client = self.client(lambda u, a: src.HttpResponse(503, {}, next(bodies), u))
+        runtime = FakeRuntime()
+        worker = self.worker(runtime=runtime, evidence_collector=lambda root, day: ev.collect(root, day, client=client))
+        worker.enqueue(DATE)
+        with patch.object(src, "utc_now", return_value=now):
+            worker.recover(DATE)
+        report = worker.load(DATE)["report"]
+        first = next(iter(ev.load(self.root, DATE)["items"].values()))["original_verification"]
+        with patch.object(src, "utc_now", return_value=now + timedelta(seconds=61)):
+            worker.recover(DATE)
+        second = next(iter(ev.load(self.root, DATE)["items"].values()))["original_verification"]
+        self.assertEqual((first["status"], second["status"]), ("server_error", "server_error"))
+        for checked, body in ((first, b"request-id: one"), (second, b"request-id: two")):
+            self.assertEqual(checked["response_sha256"], src.digest(body))
+        self.assertNotEqual(first["receipt_path"], second["receipt_path"])
+        self.assertEqual(runtime.calls, 1)
+        self.assertEqual(report["revision"], 1)
+        self.assertEqual(worker.load(DATE)["report"], report)
 
     def test_prepare_only_cli_stays_local_and_validates_range(self):
         self.require()

@@ -122,8 +122,6 @@ def trusted_facts(root, day, states, attach_evidence=True):
     evidence = ev.load(root, day) if attach_evidence else {"items": {}}
     for fact in result:
         fact.update(ev.fields(fact, evidence["items"].get(fact["canonical_key"])))
-        if canonical(fact["original_verification"]["requested_url"]) != fact["canonical_key"]:
-            raise src.SourceError("evidence", "original verification URL binding mismatch")
     if not result or len({r["id"] for r in result}) != len(result):
         raise GenerationError("empty_or_duplicate_ids")
     return result

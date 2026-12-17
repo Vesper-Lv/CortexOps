@@ -278,6 +278,10 @@ class Worker:
             job["report"].update(status="failed" if report_only else "pending", error="verified sources and intact evidence required")
             self.save(job)
             return
+        self._consume_controls()
+        job = self.load(day)
+        if job["paused"]:
+            return
         current = fingerprint(states)
         report = job["report"]
         if report.get("source_fingerprint") == current and report.get("evidence_fingerprint") == evidence_fingerprint and self._published_valid(job):

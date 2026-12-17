@@ -6,6 +6,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from lib import daily_jobs as jobs
 from lib import daily_sources as sources
+from lib import daily_evidence as evidence
 import test_daily_jobs as fixtures
 DATE = fixtures.DATE
 try:
@@ -173,6 +174,72 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(job["report"]["status"], "pending")
         self.assertFalse((w.daily / "active" / (DATE + "-report.md")).exists())
         self.assertEqual(imported, [])
+
+    def test_pause_during_collection_defers_unchanged_publication_import_until_resume(self):
+        imported = []
+        w = self.instance()
+        w.recover(DATE, report_only=True)
+        original = w.load(DATE)["report"]
+        w.importer = lambda job: imported.append(job["report"]["revision"]) or self.receipt(job)
+        w.control("retry", DATE, "import")
+        w.evidence_collector = lambda *_: w.control("pause", DATE, "job")
+        w.recover(DATE)
+        self.assertTrue(w.load(DATE)["paused"])
+        self.assertEqual(w.load(DATE)["report"], original)
+        self.assertEqual(imported, [])
+        self.assertEqual(w.runtime.calls, 1)
+        w.evidence_collector = lambda *_: None
+        w.control("resume", DATE, "job")
+        w.recover(DATE)
+        self.assertEqual(imported, [1])
+        self.assertEqual(w.runtime.calls, 1)
+
+    def test_pause_during_changed_evidence_collection_defers_generation_until_resume(self):
+        imported = []
+        w = self.instance(importer=lambda job: imported.append(job["report"]["revision"]) or self.receipt(job))
+        w.recover(DATE, report_only=True)
+        checked_options = []
+        def collect(root, day, **options):
+            checked_options.append(options)
+            evidence.collect(root, day, probe=False)
+            w.control("retry", DATE, "job")
+            w.control("pause", DATE, "job")
+        w.evidence_collector = collect
+        w.recover(DATE)
+        paused = w.load(DATE)
+        self.assertTrue(paused["paused"])
+        self.assertTrue(paused["retry_failed_evidence"])
+        self.assertEqual(paused["report"]["revision"], 1)
+        self.assertEqual(w.runtime.calls, 1)
+        self.assertEqual(imported, [1])
+
+        w.evidence_collector = lambda root, day, **options: checked_options.append(options)
+        w.control("resume", DATE, "job")
+        w.recover(DATE)
+        latest = w.load(DATE)
+        self.assertFalse(latest["paused"])
+        self.assertNotIn("retry_failed_evidence", latest)
+        self.assertEqual(checked_options, [{}, {"retry_failed": True}])
+        self.assertEqual(latest["report"]["revision"], 2)
+        self.assertEqual(w.runtime.calls, 2)
+        self.assertEqual(imported, [1, 2])
+
+    def test_model_confirmation_during_collection_applies_before_generation(self):
+        runtime = FakeRuntime()
+        runtime.ready = False
+        w = self.instance(runtime=runtime, importer=self.receipt)
+        def approve(fingerprint, choice, request_id):
+            self.assertEqual((fingerprint, choice, request_id), ("a" * 64, "candidate", request["id"]))
+            runtime.ready = True
+        def collect(*_):
+            nonlocal request
+            request = w.control("model_approve", DATE, "runtime", fingerprint="a" * 64, choice="candidate")
+        request = None
+        runtime.approve = approve
+        w.evidence_collector = collect
+        w.recover(DATE)
+        self.assertEqual(runtime.calls, 1)
+        self.assertEqual(w.load(DATE)["import"]["status"], "ok")
 
     def test_model_hold_during_generation_prevents_publication_and_import(self):
         rt = FakeRuntime()
