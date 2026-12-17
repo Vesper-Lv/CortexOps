@@ -1,5 +1,10 @@
 export type SignalRawFields = {
   displaySummary?: string;
+  date?: string;
+  publishedAt?: string;
+  practiceFit?: string;
+  sourceType?: string;
+  decisionConfidence?: number;
   aiPriority?: string;
   aiFinalPool?: string;
   aiReadingPackStatus?: string;
@@ -28,16 +33,24 @@ const strArray = (v: unknown): string[] | undefined => {
 };
 
 export function parseSignalRaw(rawJson: string): SignalRawFields {
-  let obj: Record<string, unknown>;
+  let parsed: unknown;
   try {
-    obj = JSON.parse(rawJson) as Record<string, unknown>;
+    parsed = JSON.parse(rawJson);
   } catch {
     return {};
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  const obj = parsed as Record<string, unknown>;
+  const confidence = obj.decision_confidence;
   const verification = obj.original_verification && typeof obj.original_verification === "object"
     ? obj.original_verification as Record<string, unknown>
     : {};
   return {
+    date: str(obj.date),
+    publishedAt: str(obj.published_at),
+    practiceFit: str(obj.practice_fit),
+    sourceType: str(obj.source_type),
+    decisionConfidence: typeof confidence === "number" && confidence >= 0 && confidence <= 1 ? confidence : undefined,
     aiPriority: str(obj.priority),
     aiFinalPool: str(obj.final_pool),
     aiReadingPackStatus: str(obj.reading_pack_status),

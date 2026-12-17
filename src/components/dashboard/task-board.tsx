@@ -88,7 +88,7 @@ function TaskCard({
   const showOrigin = task.origin !== "manual";
 
   return (
-    <li className="rounded-md border border-border bg-surface p-3 text-sm">
+    <li id={`task-${task.id}`} className="scroll-mt-4 rounded-md border border-border bg-surface p-3 text-sm target:border-primary">
       {editing ? (
         <div className="flex flex-col gap-2">
           <input

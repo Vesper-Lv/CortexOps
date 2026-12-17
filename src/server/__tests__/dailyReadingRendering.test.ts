@@ -43,7 +43,7 @@ describe("Today reading controls", () => {
     expect(html.match(/加入阅读包<\/button>/g)).toHaveLength(52);
     expect(html).toContain("全部未入选记录 52 条");
     expect(html).toContain("确认本次已审阅决定 · 2026-11-30 · 0 条");
-    expect(html).toContain("原文待核验 · login_required");
+    expect(html).toContain("原文需登录");
     expect(html).toContain("元数据待补全");
     expect(html).toContain("来源摘要待补全");
     expect(html).toContain("添加或调整阅读条目");
@@ -86,6 +86,6 @@ describe("Today reading controls", () => {
   it("keeps historical read-only reading packs free of edit controls", () => {
     const html = renderToStaticMarkup(createElement(ReadingPack, { items: buildReadingView([signal("historical", true)]).readingPack }));
     expect(html).not.toContain("移出阅读包");
-    expect(html).toContain("核验时间 2026-12-17T00:00:00Z");
+    expect(html).toContain("核验时间 2026-12-17 08:00（北京时间）");
   });
 });

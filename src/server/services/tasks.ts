@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+import { candidateSignalKey } from "@/server/services/poolRanking";
 import { prisma } from "@/server/db";
 import { getLatestDailyDate } from "@/server/services/dailyView";
 import type { TaskItem } from "@/shared/tasks";
@@ -149,34 +151,27 @@ export async function updateTask(taskId: string, input: UpdateTaskInput): Promis
   ]);
 }
 
-async function resolveLinkedReportId(signalDate: string | null): Promise<string | null> {
-  if (!signalDate) return null;
-  const report = await prisma.dailyReport.findUnique({ where: { date: signalDate } });
-  return report?.date ?? null;
-}
-
 export async function promoteSignalToTask(signalId: string): Promise<string> {
-  const signal = await prisma.signal.findUnique({ where: { id: signalId } });
-  if (!signal) throw new Error("signal not found");
-  assertPromotable({
-    humanStatus: signal.humanStatus,
-    status: signal.status,
-    finalPool: signal.finalPool
-  });
+  return prisma.$transaction(async (tx) => {
+    // A practice can also reuse or create the task linked to this signal.
+    await tx.$executeRaw`UPDATE "Signal" SET "id" = "id" WHERE "id" = ${signalId}`;
+    const signal = await tx.signal.findUnique({ where: { id: signalId } });
+    if (!signal) throw new Error("signal not found");
+    assertPromotable(signal);
 
-  const existing = await prisma.task.findFirst({ where: { linkedSignalId: signal.id } });
-  if (existing) return existing.id;
+    const existing = await tx.task.findFirst({ where: { linkedSignalId: signal.id } });
+    if (existing) return existing.id;
 
-  const linkedReportId = await resolveLinkedReportId(signal.date);
-
-  const task = await prisma.$transaction(async (tx) => {
+    const report = signal.date
+      ? await tx.dailyReport.findUnique({ where: { date: signal.date }, select: { date: true } })
+      : null;
     const created = await tx.task.create({
       data: {
         title: signal.title ?? "(untitled)",
         description: signal.reason,
         origin: "signal",
         linkedSignalId: signal.id,
-        linkedReportId,
+        linkedReportId: report?.date ?? null,
         status: "inbox",
         priority: signal.priority
       }
@@ -189,64 +184,56 @@ export async function promoteSignalToTask(signalId: string): Promise<string> {
         toValue: created.id
       }
     });
-    return created;
+    return created.id;
   });
-
-  return task.id;
 }
 
 export async function promoteCandidateToTask(candidateId: string): Promise<string> {
-  const candidate = await prisma.candidate.findUnique({ where: { id: candidateId } });
-  if (!candidate) throw new Error("candidate not found");
-  assertPromotable({
-    humanStatus: candidate.humanStatus,
-    status: candidate.status,
-    finalPool: candidate.finalPool
+  return prisma.$transaction(async (tx) => {
+    // Serialize with practice confirmation before looking for existing tasks.
+    await tx.$executeRaw`UPDATE "Candidate" SET "id" = "id" WHERE "id" = ${candidateId}`;
+    return promoteCandidateInTransaction(tx, candidateId);
   });
+}
 
-  const existingByCandidate = await prisma.task.findFirst({
-    where: { linkedCandidateId: candidate.id }
-  });
+export async function promoteCandidateInTransaction(
+  tx: Prisma.TransactionClient, candidateId: string, practiceDate?: string
+): Promise<string> {
+  const candidate = await tx.candidate.findUnique({ where: { id: candidateId } });
+  if (!candidate) throw new Error("candidate not found");
+  assertPromotable(candidate);
+
+  const orderBy = [{ createdAt: "asc" }, { id: "asc" }] satisfies Prisma.TaskOrderByWithRelationInput[];
+  const existingByCandidate = await tx.task.findFirst({ where: { linkedCandidateId: candidate.id }, orderBy });
   if (existingByCandidate) return existingByCandidate.id;
 
-  let linkedSignalId: string | null = null;
-  if (candidate.recordKey.startsWith("signal-sync:")) {
-    const signalKey = candidate.recordKey.slice("signal-sync:".length);
-    const signal = await prisma.signal.findUnique({ where: { recordKey: signalKey } });
-    linkedSignalId = signal?.id ?? null;
-    if (linkedSignalId) {
-      const existingBySignal = await prisma.task.findFirst({ where: { linkedSignalId } });
-      if (existingBySignal) return existingBySignal.id;
-    }
+  const signalKey = candidateSignalKey(candidate.recordKey);
+  const signal = signalKey ? await tx.signal.findUnique({ where: { recordKey: signalKey } }) : null;
+  const linkedSignalId = signal?.id ?? null;
+  if (linkedSignalId) {
+    const existingBySignal = await tx.task.findFirst({ where: { linkedSignalId }, orderBy });
+    if (existingBySignal) return existingBySignal.id;
   }
 
-  const linkedReportId = await resolveLinkedReportId(candidate.date);
-
-  const task = await prisma.$transaction(async (tx) => {
-    const created = await tx.task.create({
-      data: {
-        title: candidate.title ?? "(untitled)",
-        description: candidate.reason,
-        origin: "signal",
-        linkedSignalId,
-        linkedCandidateId: candidate.id,
-        linkedReportId,
-        status: "inbox",
-        priority: candidate.priority
-      }
-    });
-    await tx.auditLog.create({
-      data: {
-        entityType: "candidate",
-        entityId: candidateId,
-        action: "promote_to_task",
-        toValue: created.id
-      }
-    });
-    return created;
+  const sourceReport = !practiceDate && candidate.date
+    ? await tx.dailyReport.findUnique({ where: { date: candidate.date }, select: { date: true } })
+    : null;
+  const created = await tx.task.create({
+    data: {
+      title: candidate.title ?? "(untitled)",
+      description: candidate.reason,
+      origin: practiceDate ? "practice" : "signal",
+      linkedSignalId,
+      linkedCandidateId: candidate.id,
+      linkedReportId: practiceDate ?? sourceReport?.date ?? null,
+      status: practiceDate ? "today" : "inbox",
+      priority: candidate.priority
+    }
   });
-
-  return task.id;
+  await tx.auditLog.create({
+    data: { entityType: "candidate", entityId: candidateId, action: "promote_to_task", toValue: created.id }
+  });
+  return created.id;
 }
 
 export async function promoteMemoToTask(memoId: string): Promise<string> {

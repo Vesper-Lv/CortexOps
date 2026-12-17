@@ -15,14 +15,6 @@ export const dynamic = "force-dynamic";
 type PageProps = { params: Promise<{ date: string }> };
 
 function ReadOnlyPractices({ practices }: { practices: PracticeOption[] }) {
-  if (practices.length === 0) {
-    return (
-      <p className="rounded-md border border-dashed border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
-        今日练习暂无结构化内容。
-      </p>
-    );
-  }
-
   return (
     <ul className="flex flex-col gap-3">
       {practices.map((p) => (
@@ -109,10 +101,10 @@ export default async function DailyReportDetailPage({ params }: PageProps) {
 
       {hasReport && <RetrospectivePanel date={date} signals={signals} tasks={tasks} read={read} />}
 
-      <div>
+      {practices.length > 0 && <div>
         <h3 className="mb-3 text-xl font-semibold text-foreground">练习（只读）</h3>
         <ReadOnlyPractices practices={practices} />
-      </div>
+      </div>}
 
       <div>
         <h3 className="mb-3 text-xl font-semibold text-foreground">阅读包（只读）</h3>
