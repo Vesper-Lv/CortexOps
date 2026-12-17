@@ -45,8 +45,19 @@ export async function setDailyReadingMembershipAction(
 export async function confirmReviewedReadingAction(
   date: string,
   signalIds: string[],
-  expectedVersions?: Record<string, string>
+  expectedVersions: Record<string, string>
 ) {
+  const ids = new Set(signalIds);
+  if (!expectedVersions || typeof expectedVersions !== "object" || Array.isArray(expectedVersions)
+    || ids.size === 0 || Object.keys(expectedVersions).length !== ids.size
+    || [...ids].some((id) => {
+      if (!Object.hasOwn(expectedVersions, id)) return true;
+      const version = expectedVersions[id];
+      return typeof version !== "string" || !Number.isFinite(Date.parse(version))
+        || new Date(version).toISOString() !== version;
+    })) {
+    throw new Error("请重新审阅所有待确认条目。");
+  }
   const confirmed = await finalizeReviewedSignals(date, signalIds, expectedVersions);
   revalidateInboxPaths();
   revalidatePath(`/library/reports/${date}`);

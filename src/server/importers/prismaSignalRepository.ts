@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/server/db";
 import type { ImportRunCounts, SignalRepository } from "@/server/importers/runImport";
 import type { CandidateInput, SignalInput } from "@/server/importers/recordMapper";
@@ -13,30 +13,42 @@ export function createSignalRepository(client: Pick<PrismaClient, "importRun" | 
 
   async upsertSignal(input: SignalInput & { importRunId: string }) {
     const { recordKey, humanStatus, finalPool, readingPackStatus, status, priority, ...rest } = input;
-    const previous = await client.signal.findUnique({ where: { recordKey } });
-    const oldAI = parseSignalRaw(previous?.rawJson ?? "{}");
-    const matchesPreviousAI = previous && (previous.humanStatus ?? "pending") === "pending"
-      && previous.priority === (oldAI.aiPriority ?? null)
-      && previous.readingPackStatus === (oldAI.aiReadingPackStatus ?? null)
-      && previous.finalPool === (oldAI.aiFinalPool ?? null);
-    const humanAudit = matchesPreviousAI
-      ? await client.auditLog.findFirst({ where: { entityType: "signal", entityId: previous.id }, select: { id: true } })
-      : null;
-    const refreshAI = matchesPreviousAI && !humanAudit && previous.rawJson !== input.rawJson;
-    if (refreshAI) {
-      // A draft created after the ownership read changes updatedAt, including an
-      // edit that returns to the old AI values. Preserve that concurrent edit.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const previous = await client.signal.findUnique({ where: { recordKey } });
+      if (!previous) {
+        try {
+          await client.signal.create({
+            data: { recordKey, humanStatus, finalPool, readingPackStatus, status, priority, ...rest }
+          });
+          return;
+        } catch (error) {
+          if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") throw error;
+          // Another import inserted the row. Read its evidence before deciding ownership.
+          continue;
+        }
+      }
+
+      const oldAI = parseSignalRaw(previous.rawJson);
+      const matchesPreviousAI = (previous.humanStatus ?? "pending") === "pending"
+        && previous.priority === (oldAI.aiPriority ?? null)
+        && previous.readingPackStatus === (oldAI.aiReadingPackStatus ?? null)
+        && previous.finalPool === (oldAI.aiFinalPool ?? null);
+      const humanAudit = matchesPreviousAI
+        ? await client.auditLog.findFirst({ where: { entityType: "signal", entityId: previous.id }, select: { id: true } })
+        : null;
+      const refreshAI = matchesPreviousAI && !humanAudit && previous.rawJson !== input.rawJson;
       const refreshed = await client.signal.updateMany({
         where: { id: previous.id, updatedAt: previous.updatedAt, rawJson: previous.rawJson },
-        data: { ...rest, priority, readingPackStatus, finalPool }
+        data: {
+          ...rest,
+          ...(refreshAI ? { priority, readingPackStatus, finalPool } : {}),
+          updatedAt: new Date(Math.max(Date.now(), previous.updatedAt.getTime() + 1))
+        }
       });
       if (refreshed.count > 0) return;
+      // Ownership can change after either a competing import or a human edit.
     }
-    await client.signal.upsert({
-      where: { recordKey },
-      create: { recordKey, humanStatus, finalPool, readingPackStatus, status, priority, ...rest },
-      update: { ...rest }
-    });
+    throw new Error(`Signal changed during import: ${recordKey}`);
   },
 
   async upsertCandidate(input: CandidateInput & { importRunId: string }) {

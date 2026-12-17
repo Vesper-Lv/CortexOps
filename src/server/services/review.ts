@@ -81,8 +81,8 @@ export function extractInitialFromRaw(rawJson: string): {
 }
 
 function requireScope(signals: Signal[], ids: string[], date?: string) {
-  if (!date && signals.length !== ids.length) throw new Error(`signal not found: ${ids.join(", ")}`);
-  if (signals.length !== ids.length || signals.some((signal) => date && (signal.date !== date || signal.stream !== "daily"))) {
+  if (date === undefined && signals.length !== ids.length) throw new Error(`signal not found: ${ids.join(", ")}`);
+  if (signals.length !== ids.length || signals.some((signal) => date !== undefined && (signal.date !== date || signal.stream !== "daily"))) {
     throw new Error("Every signal must belong to the target report date");
   }
 }
@@ -94,7 +94,6 @@ async function reviewTransaction<T>(
 ): Promise<T> {
   const ids = [...new Set(requestedIds)];
   if (ids.length === 0) throw new Error("Choose at least one reviewed signal");
-  if (date) validDate(date);
   requireScope(await prisma.signal.findMany({ where: { id: { in: ids } } }), ids, date);
   return prisma.$transaction(async (tx) => {
     // Acquire SQLite's write lock before reading mutable state. Concurrent retries
@@ -106,6 +105,11 @@ async function reviewTransaction<T>(
   });
 }
 
+function nextReviewVersion(signal: Signal): Date {
+  // A same-millisecond write must still invalidate the reviewed version.
+  return new Date(Math.max(Date.now(), signal.updatedAt.getTime() + 1));
+}
+
 async function writeDraft(tx: Prisma.TransactionClient, signal: Signal, action: DraftAction) {
   const before: DraftState = {
     finalPool: signal.finalPool,
@@ -114,7 +118,10 @@ async function writeDraft(tx: Prisma.TransactionClient, signal: Signal, action: 
   };
   const after = applyDraftAction(before, action);
   if (JSON.stringify(before) === JSON.stringify(after)) return;
-  await tx.signal.update({ where: { id: signal.id }, data: { ...after, humanStatus: "pending" } });
+  await tx.signal.update({
+    where: { id: signal.id },
+    data: { ...after, humanStatus: "pending", updatedAt: nextReviewVersion(signal) }
+  });
   await tx.auditLog.create({
     data: {
       entityType: "signal",
@@ -138,6 +145,7 @@ export async function setDailyReadingMembership(
   signalIds: string[],
   desiredState: "selected" | "not_selected"
 ): Promise<void> {
+  validDate(typeof date === "string" ? date : "");
   if (desiredState !== "selected" && desiredState !== "not_selected") throw new Error("Invalid reading membership");
   await reviewTransaction(signalIds, date, async (tx, signals) => {
     for (const signal of signals) {
@@ -161,7 +169,7 @@ async function finalizeInTransaction(tx: Prisma.TransactionClient, signal: Signa
   const status = computeStatusOnFinalize(effectiveFinalPool);
   const before = { humanStatus: signal.humanStatus ?? "pending", finalPool: signal.finalPool, status: signal.status };
   const after = { humanStatus, finalPool: effectiveFinalPool, status };
-  await tx.signal.update({ where: { id: signal.id }, data: after });
+  await tx.signal.update({ where: { id: signal.id }, data: { ...after, updatedAt: nextReviewVersion(signal) } });
   await tx.auditLog.create({
     data: { entityType: "signal", entityId: signal.id, action: "finalize", fromValue: JSON.stringify(before), toValue: JSON.stringify(after) }
   });
@@ -180,6 +188,7 @@ export async function finalizeReviewedSignals(
   signalIds: string[],
   expectedVersions?: Record<string, string>
 ): Promise<number> {
+  validDate(typeof date === "string" ? date : "");
   return reviewTransaction(signalIds, date, async (tx, signals) => {
     const changedSinceReview = expectedVersions && signals.some((signal) =>
       (signal.humanStatus ?? "pending") === "pending"

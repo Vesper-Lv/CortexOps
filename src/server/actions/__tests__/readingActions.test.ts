@@ -15,10 +15,21 @@ describe("Dashboard reading actions", () => {
   });
   it("confirms only reviewed IDs and returns the persisted confirmation count", async () => {
     mocks.confirm.mockResolvedValue(2);
-    const versions = { added: "2026-12-17T00:00:00Z", removed: "2026-12-17T00:01:00Z" };
+    const versions = { added: "2026-12-17T00:00:00.000Z", removed: "2026-12-17T00:01:00.000Z" };
     expect(await confirmReviewedReadingAction("2026-11-30", ["added", "removed"], versions)).toEqual({ confirmed: 2 });
     expect(mocks.confirm).toHaveBeenCalledWith("2026-11-30", ["added", "removed"], versions);
     expect(mocks.revalidate).toHaveBeenCalledWith("/settings/system-health");
+  });
+  it.each([
+    undefined, null, [], {}, { added: "2026-12-17T00:00:00.000Z" },
+    { added: "", removed: "2026-12-17T00:00:00.000Z" },
+    { added: "2026-12-17T00:00:00.000Z", removed: true },
+    { added: "2026-12-17T00:00:00.000Z", removed: "2026-12-17T00:00:00.000Z", extra: "2026-12-17T00:00:00.000Z" }
+  ])("rejects a missing or invalid reviewed version map (%j)", async (versions) => {
+    await expect(confirmReviewedReadingAction("2026-11-30", ["added", "removed"], versions as Record<string, string>))
+      .rejects.toThrow(/重新审阅/);
+    expect(mocks.confirm).not.toHaveBeenCalled();
+    expect(mocks.revalidate).not.toHaveBeenCalled();
   });
   it("propagates scope rejection without reporting a saved state", async () => {
     mocks.set.mockRejectedValue(new Error("Every signal must belong to the target report date"));

@@ -18,15 +18,20 @@ async function fixture(bad = false) {
  await writeFile(path.join(root,`state/daily/jobs/${day}.json`),JSON.stringify({schema_version:1,date:day,paused:false,sources:Object.fromEntries(["aihot","github","arxiv"].map(s=>[s,{status:"ok",item_count:1}])),report:{status:"published",revision:2,links_sha256:hash(links),report_sha256:hash(report)},import:{status:"pending"}}));
 }
 function fakeClient() {
- const tx={importRun:{create:vi.fn(async()=>({id:"run"})),update:vi.fn()},signal:{upsert:vi.fn(),updateMany:vi.fn(),findUnique:vi.fn()},auditLog:{findFirst:vi.fn()},candidate:{upsert:vi.fn()},dailyReport:{upsert:vi.fn()}};
+ const tx={importRun:{create:vi.fn(async()=>({id:"run"})),update:vi.fn()},signal:{create:vi.fn(),updateMany:vi.fn().mockResolvedValue({count:1}),findUnique:vi.fn()},auditLog:{findFirst:vi.fn()},candidate:{upsert:vi.fn()},dailyReport:{upsert:vi.fn()}};
  const transaction=vi.fn(async(fn:(v:unknown)=>Promise<unknown>)=>fn(tx));
  return {client:{$transaction:transaction} as unknown as PrismaClient,tx,transaction};
 }
 it("returns an exact published-version receipt and preserves human fields on updates", async()=>{
- await fixture();const {client,tx,transaction}=fakeClient();const receipt=await importRecoveryDate(root,day,client);
+ await fixture();const {client,tx,transaction}=fakeClient();
+ const updatedAt = new Date("2026-12-17T00:00:00Z");
+ tx.signal.findUnique.mockResolvedValue({ id: "existing", humanStatus: "confirmed", rawJson: "{}", updatedAt });
+ const receipt=await importRecoveryDate(root,day,client);
  expect(transaction).toHaveBeenCalledTimes(1);expect(receipt).toMatchObject({date:day,revision:2,importedSignals:1,errors:[]});expect(receipt.links_sha256).toHaveLength(64);
- expect(tx.signal.upsert.mock.calls[0][0]).toMatchObject({where:{recordKey:"daily:stable"}});
- expect(tx.signal.upsert.mock.calls[0][0].update).not.toHaveProperty("priority");expect(tx.dailyReport.upsert).toHaveBeenCalledTimes(1);
+ expect(tx.signal.findUnique).toHaveBeenCalledWith({where:{recordKey:"daily:stable"}});
+ const update = tx.signal.updateMany.mock.calls.find(([call]) => call.where.id === "existing")?.[0];
+ expect(update).toMatchObject({where:{id:"existing", updatedAt, rawJson:"{}"}});
+ expect(update?.data).not.toHaveProperty("priority");expect(tx.dailyReport.upsert).toHaveBeenCalledTimes(1);
  expect(tx.signal.updateMany).toHaveBeenCalledWith({where:{stream:"daily",date:day,recordKey:{notIn:["daily:stable"]}},data:{stream:"daily_revision"}});
 });
 it("rejects an invalid row before any database writes",async()=>{

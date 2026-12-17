@@ -56,6 +56,7 @@ export async function getCandidatePoolGroups(): Promise<PoolGroup[]> {
       finalPool: c.finalPool,
       priority: c.priority ?? "",
       summary: pickSummary(parseSignalRaw(c.rawJson), c.aihotSummary, c.reason),
+      reason: c.reason ?? undefined,
       hasLinkedTask: promoteFlags.taskIds.has(c.id),
       hasLinkedArtifact: promoteFlags.artifactIds.has(c.id)
     });

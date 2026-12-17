@@ -8,7 +8,7 @@ import { confirmReviewedReadingAction, setDailyReadingMembershipAction } from "@
 import type { SignalView } from "@/server/services/dailyView";
 
 export function DailyReadingWorkflow({ date, items, remaining }: { date: string; items: SignalView[]; remaining: SignalView[] }) {
-  const [reviewedIds, setReviewedIds] = useState<Set<string>>(new Set());
+  const [reviewedVersions, setReviewedVersions] = useState<Map<string, string>>(new Map());
   const [refreshing, startTransition] = useTransition();
   const [saving, setSaving] = useState(false);
   const pending = saving || refreshing;
@@ -16,12 +16,15 @@ export function DailyReadingWorkflow({ date, items, remaining }: { date: string;
   const [error, setError] = useState("");
   const router = useRouter();
   const selectedIds = new Set(items.map((item) => item.id));
-  const scope = [...items, ...remaining].filter((item) => item.id && reviewedIds.has(item.id));
+  const scope = [...items, ...remaining].filter((item) =>
+    item.id && item.reviewVersion && reviewedVersions.get(item.id) === item.reviewVersion
+  );
+  const reviewedIds = new Set(scope.flatMap((item) => item.id ? [item.id] : []));
 
-  function setReviewed(id: string, reviewed: boolean) {
-    setReviewedIds((previous) => {
-      const next = new Set(previous);
-      if (reviewed) next.add(id);
+  function setReviewed(id: string, version: string | undefined) {
+    setReviewedVersions((previous) => {
+      const next = new Map(previous);
+      if (version) next.set(id, version);
       else next.delete(id);
       return next;
     });
@@ -32,8 +35,8 @@ export function DailyReadingWorkflow({ date, items, remaining }: { date: string;
     setSaving(true);
     try {
       await setDailyReadingMembershipAction(date, [id], state);
-      setReviewed(id, true);
-      setMessage("阅读选择草稿已保存。可在下方核对本次确认范围。");
+      setReviewed(id, undefined);
+      setMessage("阅读选择草稿已保存。请审阅更新后的条目，再勾选确认。");
       startTransition(() => router.refresh());
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "草稿保存失败，请重试。");
@@ -43,13 +46,13 @@ export function DailyReadingWorkflow({ date, items, remaining }: { date: string;
   }
 
   async function confirmReviewed() {
-    const ids = scope.flatMap((item) => item.id ? [item.id] : []);
-    const versions = Object.fromEntries(scope.map((item) => [item.id, item.reviewVersion ?? ""]));
+    const ids = [...reviewedIds];
+    const versions = Object.fromEntries([...reviewedVersions].filter(([id]) => reviewedIds.has(id)));
     setError("");
     setSaving(true);
     try {
       const { confirmed } = await confirmReviewedReadingAction(date, ids, versions);
-      setReviewedIds(new Set());
+      setReviewedVersions(new Map());
       setMessage(`已确认 ${confirmed} 条决定，按当前提交时间记录。`);
       startTransition(() => router.refresh());
     } catch (cause) {

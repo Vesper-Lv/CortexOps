@@ -1,8 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/server/db";
-import { setDailyReadingMembership, finalizeReviewedSignals } from "@/server/services/review";
+import { setDailyReadingMembership, finalizeReviewedSignals, draftSignalEdit, finalizeSignal } from "@/server/services/review";
 import { createSignalRepository } from "@/server/importers/prismaSignalRepository";
 import { mapToSignal } from "@/server/importers/recordMapper";
+
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+import { confirmReviewedReadingAction, setDailyReadingMembershipAction } from "@/server/actions/reviewActions";
+import { getInboxToday } from "@/server/services/inboxView";
 
 const date = "2099-03-03";
 let runId: string;
@@ -19,7 +23,7 @@ async function signal(id: string, overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(async () => {
-  if (!process.env.DATABASE_URL?.startsWith("file:/private/tmp/")) throw new Error("Isolated temporary database required");
+  if (process.env.DATABASE_URL !== "file:/private/tmp/cortexops-dashboard-baseline.db") throw new Error("Isolated temporary database required");
   runId = (await prisma.importRun.create({ data: {} })).id;
   ids = [];
   recordKeys = [];
@@ -60,6 +64,37 @@ describe("date-bound reading drafts and reviewed scope", () => {
     expect(await prisma.auditLog.count({ where: { entityId: { in: ids } } })).toBe(0);
   });
 
+  it("rejects invalid dates and foreign rows at both public actions, while legacy single-row actions stay unscoped", async () => {
+    const local = await signal("public-local");
+    const otherDate = await signal("public-other-date", { date: "2099-03-04" });
+    const otherStream = await signal("public-other-stream");
+    await prisma.signal.update({ where: { id: otherStream.id }, data: { stream: "memory" } });
+    const versions = Object.fromEntries([local, otherDate, otherStream].map((row) => [row.id, row.updatedAt.toISOString()]));
+    for (const invalidDate of ["", undefined as unknown as string, "2099-02-30"]) {
+      await expect(setDailyReadingMembershipAction(invalidDate, [local.id], "selected")).rejects.toThrow(/Invalid calendar date/);
+      await expect(confirmReviewedReadingAction(invalidDate, [local.id], { [local.id]: versions[local.id] })).rejects.toThrow(/Invalid calendar date/);
+    }
+    for (const foreign of [otherDate, otherStream]) {
+      const scope = [local.id, foreign.id];
+      await expect(setDailyReadingMembershipAction(date, scope, "selected")).rejects.toThrow(/belong/);
+      await expect(confirmReviewedReadingAction(date, scope, { [local.id]: versions[local.id], [foreign.id]: versions[foreign.id] })).rejects.toThrow(/belong/);
+    }
+    expect(await prisma.auditLog.count({ where: { entityId: { in: ids } } })).toBe(0);
+    await draftSignalEdit(otherStream.id, { type: "set_reading_pack", selected: true });
+    await finalizeSignal(otherStream.id);
+    expect(await prisma.signal.findUniqueOrThrow({ where: { id: otherStream.id } })).toMatchObject({ readingPackStatus: "selected", humanStatus: "changed" });
+  });
+
+  it("exposes legacy and pending Inbox rationale separately from source summaries", async () => {
+    const legacy = await signal("legacy-rationale", { reason: "Legacy judgment" });
+    const pending = await signal("pending-rationale", { reason: "Pending judgment", metadata_status: "pending" });
+    const inbox = await getInboxToday(date);
+    expect(inbox?.signals).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: legacy.id, reason: "Legacy judgment", summary: "" }),
+      expect.objectContaining({ id: pending.id, reason: "Pending judgment", summary: "" })
+    ]));
+  });
+
   it("confirms only reviewed additions and removals and is idempotent under concurrent submissions", async () => {
     const added = await signal("added");
     const removed = await signal("removed", { reading_pack_status: "selected" });
@@ -84,7 +119,7 @@ describe("date-bound reading drafts and reviewed scope", () => {
     const second = await signal("snapshot-second");
     const staleVersions = { [first.id]: first.updatedAt.toISOString(), [second.id]: second.updatedAt.toISOString() };
     await setDailyReadingMembership(date, [second.id], "selected");
-    await expect(finalizeReviewedSignals(date, [first.id, second.id], staleVersions)).rejects.toThrow(/重新审阅/);
+    await expect(confirmReviewedReadingAction(date, [first.id, second.id], staleVersions)).rejects.toThrow(/重新审阅/);
     expect(await prisma.auditLog.count({ where: { entityId: { in: ids }, action: "finalize" } })).toBe(0);
     const refreshed = await prisma.signal.findMany({ where: { id: { in: ids } } });
     const versions = Object.fromEntries(refreshed.map((row) => [row.id, row.updatedAt.toISOString()]));
@@ -130,5 +165,65 @@ describe("AI reimport ownership", () => {
     const refreshedDraft = await prisma.signal.findUniqueOrThrow({ where: { id: draft.id } });
     expect(JSON.parse(refreshedDraft.rawJson)).toMatchObject({ reading_pack_status: "candidate", display_summary: "核验后的来源摘要" });
     expect(await prisma.auditLog.count({ where: { entityId: confirmed.id, action: "finalize" } })).toBe(1);
+  });
+});
+
+describe("overlapping ordinary signal imports", () => {
+  it.each(["existing", "new", "human draft"] as const)("recomputes ownership after a competing %s write", async (scenario) => {
+    const row = scenario === "new" ? null : await signal("overlap");
+    const revision = (priority: string, pool: string, membership: string) => {
+      const value = {
+        id: `${runId}-overlap`, date, title: "overlap", priority, human_status: "pending",
+        final_pool: pool, reading_pack_status: membership
+      };
+      return {
+        ...mapToSignal({ value, raw: JSON.stringify(value), line: 1 }, { stream: "daily", sourceFile: "test-daily-reading.jsonl" }),
+        importRunId: runId
+      };
+    };
+    const b = revision("P1", "knowledge_gap", "candidate");
+    const c = revision("P0", "demo_replication", "selected");
+    const repo = createSignalRepository(prisma);
+    const readSignal = prisma.signal.findUnique.bind(prisma.signal);
+    let didRead!: () => void;
+    let resume!: () => void;
+    const read = new Promise<void>((resolve) => { didRead = resolve; });
+    const paused = new Promise<void>((resolve) => { resume = resolve; });
+    const readSnapshot = async (args: Parameters<typeof readSignal>[0]) => {
+      const snapshot = await readSignal(args);
+      didRead();
+      await paused;
+      return snapshot;
+    };
+    // The repository only awaits this query. The paused test result needs no Prisma relation methods.
+    const readSpy = vi.spyOn(prisma.signal, "findUnique")
+      .mockImplementationOnce(readSnapshot as unknown as typeof readSignal);
+
+    const losingImport = repo.upsertSignal(c);
+    try {
+      await Promise.race([read, losingImport]);
+      await repo.upsertSignal(b);
+      const winner = await readSignal({ where: { recordKey: b.recordKey } });
+      if (!row && winner) {
+        ids.push(winner.id);
+        recordKeys.push(winner.recordKey);
+      }
+      expect(winner).toMatchObject({ priority: "P1", finalPool: "knowledge_gap", readingPackStatus: "candidate", rawJson: b.rawJson });
+      if (scenario === "human draft" && row) {
+        await setDailyReadingMembership(date, [row.id], "not_selected");
+        await draftSignalEdit(row.id, { type: "set_priority", priority: "P2" });
+      }
+    } finally {
+      resume();
+      readSpy.mockRestore();
+      await losingImport;
+    }
+
+    const expected = scenario === "human draft"
+      ? { priority: "P2", finalPool: "knowledge_gap", readingPackStatus: "not_selected" }
+      : { priority: "P0", finalPool: "demo_replication", readingPackStatus: "selected" };
+    expect(await readSignal({ where: { recordKey: c.recordKey } })).toMatchObject({ ...expected, rawJson: c.rawJson });
+    await repo.upsertSignal(c);
+    expect(await readSignal({ where: { recordKey: c.recordKey } })).toMatchObject({ ...expected, rawJson: c.rawJson });
   });
 });

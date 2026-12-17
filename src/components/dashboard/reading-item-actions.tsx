@@ -3,7 +3,7 @@ import type { SignalView } from "@/server/services/dailyView";
 export type ReadingControls = {
   reviewedIds: Set<string>;
   pending: boolean;
-  onReviewedChange: (id: string, reviewed: boolean) => void;
+  onReviewedChange: (id: string, version: string | undefined) => void;
   onSetMembership: (id: string, state: "selected" | "not_selected") => void;
 };
 
@@ -48,8 +48,8 @@ export function ReadingItemActions({ item, selected, controls }: { item: SignalV
           type="checkbox"
           aria-label={`${item.title} · 本次已审阅`}
           checked={controls.reviewedIds.has(id)}
-          disabled={controls.pending}
-          onChange={(event) => controls.onReviewedChange(id, event.target.checked)}
+          disabled={controls.pending || !item.reviewVersion}
+          onChange={(event) => controls.onReviewedChange(id, event.target.checked ? item.reviewVersion : undefined)}
         />
         本次已审阅
       </label>

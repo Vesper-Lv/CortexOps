@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { getCandidatePoolGroups } from "@/server/services/candidatePools";
 import { prisma } from "@/server/db";
 import { createSignalRepository } from "@/server/importers/prismaSignalRepository";
 import { mapToCandidate } from "@/server/importers/recordMapper";
@@ -6,7 +7,7 @@ import { mapToCandidate } from "@/server/importers/recordMapper";
 let runId: string;
 let candidateIds: string[];
 beforeEach(async () => {
-  if (!process.env.DATABASE_URL?.startsWith("file:/private/tmp/")) throw new Error("Isolated temporary database required");
+  if (process.env.DATABASE_URL !== "file:/private/tmp/cortexops-dashboard-baseline.db") throw new Error("Isolated temporary database required");
   runId = (await prisma.importRun.create({ data: {} })).id;
   candidateIds = [];
 });
@@ -22,12 +23,15 @@ it("retains an audited manual candidate suggestion while reimporting updated sou
   const candidate = await prisma.candidate.create({ data: { ...input, importRunId: runId, reason: "人工建议先做最小验证", priority: "P0", humanStatus: "confirmed" } });
   candidateIds.push(candidate.id);
   await prisma.auditLog.create({ data: { entityType: "candidate", entityId: candidate.id, action: "change_reason", fromValue: "Old AI reason", toValue: "人工建议先做最小验证" } });
-  const next = { ...value, title: "New source", reason: "New AI reason", aihot_summary: "Updated source summary" };
+  const next = { ...value, title: "New source", reason: "New AI reason", aihot_summary: "" };
   const nextInput = mapToCandidate({ value: next, raw: JSON.stringify(next), line: 1 }, { poolName: "knowledge-gap", sourceFile: "test-candidate-reason.jsonl" });
   await createSignalRepository(prisma).upsertCandidate({ ...nextInput, importRunId: runId });
   const refreshed = await prisma.candidate.findUniqueOrThrow({ where: { id: candidate.id } });
-  expect(refreshed).toMatchObject({ reason: "人工建议先做最小验证", title: "New source", aihotSummary: "Updated source summary", priority: "P0", humanStatus: "confirmed" });
+  expect(refreshed).toMatchObject({ reason: "人工建议先做最小验证", title: "New source", aihotSummary: "", priority: "P0", humanStatus: "confirmed" });
   expect(JSON.parse(refreshed.rawJson).reason).toBe("New AI reason");
+  const groups = await getCandidatePoolGroups();
+  expect(groups.flatMap((group) => group.items).find((row) => row.id === candidate.id))
+    .toMatchObject({ summary: "", reason: "人工建议先做最小验证" });
 });
 
 it("refreshes an AI-owned candidate reason when no manual reason audit exists", async () => {

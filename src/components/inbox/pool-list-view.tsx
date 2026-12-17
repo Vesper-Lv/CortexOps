@@ -126,6 +126,7 @@ export function PoolListView({ groups }: PoolListViewProps) {
                   {item.summary ? (
                     <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{item.summary}</p>
                   ) : null}
+                  {item.reason && <p className="mt-1 text-xs text-muted-foreground">判断依据：{item.reason}</p>}
                 </td>
                 <td className="border-b border-border px-3 py-2 text-xs text-muted-foreground">
                   <div>{item.humanStatus}</div>
