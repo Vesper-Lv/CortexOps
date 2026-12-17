@@ -1,0 +1,396 @@
+"""Receipted original-content probes, separate from source API validation.
+
+Only this explicit pre-model collection step uses the network. Model stages read
+bounded extracted text and receipts. Every article destination resolves to public
+addresses before the HTTPS transport pins that address for the TLS connection.
+"""
+from __future__ import annotations
+
+from datetime import timedelta
+from html.parser import HTMLParser
+import http.client
+import ipaddress
+import json
+from pathlib import Path
+import re
+import socket
+import ssl
+from urllib.parse import urljoin, urlsplit
+
+from . import daily_sources as src
+
+MAX_BODY = 2_000_000
+RETRYABLE = {"transport_error", "rate_limit", "server_error"}
+LIMITATION = "present_day_content_check_does_not_establish_historical_availability_or_selected_membership"
+
+
+def manifest_path(root, day):
+    return Path(root) / "state/daily/active" / (day + "-evidence.json")
+
+
+def value_hash(value):
+    return src.digest(json.dumps(value, ensure_ascii=False, sort_keys=True).encode())
+
+
+def checked_destination(url, resolver=socket.getaddrinfo):
+    parsed = urlsplit(url)
+    try:
+        port = parsed.port
+        host = (parsed.hostname or "").encode("idna").decode("ascii")
+    except (ValueError, UnicodeError) as exc:
+        raise src.SourceError("redirect", "invalid original URL") from exc
+    if (parsed.scheme != "https" or parsed.username or parsed.password or port not in (None, 443)
+            or not host or any(c.isspace() or ord(c) < 32 for c in url)):
+        raise src.SourceError("redirect", "original content requires credential-free public HTTPS")
+    if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+        raise src.SourceError("redirect", "original destination is local")
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None
+    if literal is not None and not literal.is_global:
+        raise src.SourceError("redirect", "original destination is not public")
+    try:
+        rows = resolver(host, 443, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise src.SourceError("transport", "original destination DNS lookup failed") from exc
+    addresses = list(dict.fromkeys(row[4][0] for row in rows))
+    if not addresses or any(not ipaddress.ip_address(address).is_global for address in addresses):
+        raise src.SourceError("redirect", "original destination resolved to a non-public address")
+    return addresses
+
+
+class PinnedHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, host, address):
+        super().__init__(host, timeout=20, context=ssl.create_default_context())
+        self.address = address
+
+    def connect(self):
+        connection = socket.create_connection((self.address, 443), self.timeout)
+        try:
+            self.sock = self._context.wrap_socket(connection, server_hostname=self.host)
+        except BaseException:
+            connection.close()
+            raise
+
+
+def original_transport(url, addresses):
+    parsed = urlsplit(url)
+    connection = PinnedHTTPSConnection(parsed.hostname.encode("idna").decode("ascii"), addresses[0])
+    try:
+        path = parsed.path or "/"
+        if parsed.query:
+            path += "?" + parsed.query
+        connection.request("GET", path, headers={"User-Agent": "CortexOps/1.0", "Accept": "text/html,text/plain,application/xhtml+xml", "Accept-Encoding": "identity"})
+        response = connection.getresponse()
+        body = response.read(MAX_BODY + 1)
+        if len(body) > MAX_BODY:
+            raise src.SourceError("content", "original response exceeds the bounded content limit", response.status)
+        return src.HttpResponse(response.status, dict(response.getheaders()), body, url)
+    except (OSError, http.client.HTTPException) as exc:
+        raise src.SourceError("transport", "original HTTPS request failed") from exc
+    finally:
+        connection.close()
+
+
+class ArticleText(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.hidden = 0
+        self.focus = 0
+        self.title_depth = 0
+        self.parts = []
+        self.focus_parts = []
+        self.title = []
+        self.password = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag in {"script", "style", "nav", "footer", "header", "noscript", "svg"}:
+            self.hidden += 1
+        if tag in {"article", "main"}:
+            self.focus += 1
+        if tag == "title":
+            self.title_depth += 1
+        if tag == "input" and attrs.get("type", "").lower() == "password":
+            self.password = True
+
+    def handle_endtag(self, tag):
+        if tag in {"script", "style", "nav", "footer", "header", "noscript", "svg"}:
+            self.hidden = max(0, self.hidden - 1)
+        if tag in {"article", "main"}:
+            self.focus = max(0, self.focus - 1)
+        if tag == "title":
+            self.title_depth = max(0, self.title_depth - 1)
+
+    def handle_data(self, data):
+        if self.title_depth:
+            self.title.append(data)
+        if not self.hidden and not self.title_depth and data.strip():
+            self.parts.append(data.strip())
+            if self.focus:
+                self.focus_parts.append(data.strip())
+
+
+def extract_content(response):
+    kind = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if kind not in {"text/html", "application/xhtml+xml", "text/plain"}:
+        return "content_unavailable", "unsupported_original_content_type", "", ""
+    charset = re.search(r"charset=([\w-]+)", response.headers.get("content-type", ""), re.I)
+    try:
+        text = response.body.decode(charset.group(1) if charset else "utf-8", errors="replace")
+    except LookupError:
+        return "content_unavailable", "unsupported_original_charset", "", ""
+    title, password = "", False
+    if kind != "text/plain":
+        parser = ArticleText()
+        parser.feed(text)
+        title = " ".join(parser.title).strip()
+        password = parser.password
+        text = " ".join(parser.focus_parts or parser.parts)
+    text = " ".join(text.split())
+    if password or re.search(r"^(sign in|log in|login|登录|登入)(\b|\s|$)", title.lower()) or re.search(r"^(sign in|log in) to (continue|view|access)", text.lower()):
+        return "login_required", "original_requires_login", "", title
+    if re.search(r"access denied|page not found|^404\b|^403\b|just a moment|attention required|captcha|verify you are human", title.lower() or text[:200].lower()):
+        return "content_unavailable", "original_error_or_challenge_page", "", title
+    if len(re.sub(r"\s", "", text)) < 200:
+        return "content_unavailable", "insufficient_extractable_original_content", "", title
+    return "verified_content", "useful_original_content_extracted", text[:12000], title
+
+
+class OriginalClient:
+    def __init__(self, transport=None, resolver=None):
+        self.transport = transport or original_transport
+        self.resolver = resolver or socket.getaddrinfo
+        self.last_body = None
+
+    def probe(self, requested_url):
+        self.last_body = None
+        result = {"status": "unverified", "requested_url": requested_url, "final_url": None,
+                  "checked_at": src.timestamp(), "http_status": None, "content_type": None,
+                  "response_sha256": None, "page_title": "", "extracted_text": "", "extracted_sha256": None,
+                  "redirect_chain": [], "blocked_redirect_url": None, "historical_availability": "unknown", "historical_limitation": LIMITATION,
+                  "next_retry_at": None}
+        url, seen = requested_url, set()
+        retry_after = None
+        try:
+            if urlsplit(requested_url).hostname in src.HOST_GROUPS[0]:
+                raise src.SourceError("content", "aggregator_permalink_is_not_original_content")
+            for hop in range(4):
+                addresses = checked_destination(url, self.resolver)
+                if url in seen:
+                    raise src.SourceError("redirect", "original redirect loop")
+                seen.add(url)
+                response = self.transport(url, addresses)
+                self.last_body = response.body
+                result.update(final_url=url, http_status=response.status,
+                              content_type=response.headers.get("content-type"), response_sha256=src.digest(response.body))
+                result["redirect_chain"].append({"url": url, "status": response.status, "location": response.headers.get("location"), "resolved_addresses": addresses})
+                retry_after = src.retry_seconds(response.headers.get("retry-after"))
+                if response.status in {301, 302, 303, 307, 308}:
+                    if hop == 3 or not response.headers.get("location"):
+                        raise src.SourceError("redirect", "original redirect limit or missing Location")
+                    target = urljoin(url, response.headers["location"])
+                    initial_host = (urlsplit(requested_url).hostname or "").removeprefix("www.")
+                    target_host = (urlsplit(target).hostname or "").removeprefix("www.")
+                    arxiv_aliases = {"arxiv.org", "export.arxiv.org"}
+                    if target_host != initial_host and not {initial_host, target_host} <= arxiv_aliases:
+                        result["blocked_redirect_url"] = target
+                        raise src.SourceError("redirect", "untrusted_original_redirect_host")
+                    checked_destination(target, self.resolver)
+                    if urlsplit(target).hostname in src.HOST_GROUPS[0]:
+                        raise src.SourceError("content", "aggregator_redirect_is_not_original_content")
+                    url = target
+                    continue
+                if response.status == 200:
+                    status, reason, text, title = extract_content(response)
+                    result.update(status=status, reason=reason, extracted_text=text, page_title=title,
+                                  extracted_sha256=src.digest(text.encode()) if text else None)
+                else:
+                    status = "login_required" if response.status == 401 else "access_denied" if response.status == 403 else "rate_limit" if response.status in {429, 566, 567} else "server_error" if response.status >= 500 else "content_unavailable"
+                    result.update(status=status, reason="original_http_" + str(response.status))
+                break
+        except (src.SourceError, OSError, ValueError) as exc:
+            status = {"redirect": "redirect_error", "transport": "transport_error", "content": "content_unavailable"}.get(getattr(exc, "kind", "transport"), "transport_error")
+            result.update(status=status, reason=str(exc))
+        if result["status"] in RETRYABLE:
+            result["next_retry_at"] = src.timestamp(src.utc_now() + timedelta(seconds=retry_after or 60))
+        return result
+
+
+def _safe_path(root, relative):
+    path = (Path(root) / str(relative)).resolve()
+    if not path.is_relative_to((Path(root) / "state/daily/evidence").resolve()):
+        raise src.SourceError("evidence", "evidence receipt path escapes evidence directory")
+    return path
+
+
+def _validate_receipt(root, checked):
+    path = checked.get("receipt_path")
+    if not path:
+        if checked.get("status") == "verified_content":
+            raise src.SourceError("evidence", "verified original requires a receipt")
+        return
+    receipt = src.read_json(_safe_path(root, path))
+    if not isinstance(receipt, dict) or receipt.get("verification") != {k: v for k, v in checked.items() if k != "receipt_path"}:
+        raise src.SourceError("evidence", "original verification receipt mismatch")
+    if receipt.get("body_path"):
+        body = _safe_path(root, receipt["body_path"]).read_bytes()
+        if src.digest(body) != checked.get("response_sha256"):
+            raise src.SourceError("evidence", "original receipt body checksum mismatch")
+    if checked.get("status") == "verified_content" and (not receipt.get("body_path") or not checked.get("extracted_text")
+            or src.digest(checked["extracted_text"].encode()) != checked.get("extracted_sha256")):
+        raise src.SourceError("evidence", "verified original has no matching extracted evidence")
+
+
+def load(root, day):
+    path = manifest_path(root, day)
+    if not path.exists():
+        return {"schema_version": 1, "date": day, "items": {}}
+    value = src.read_json(path)
+    if not isinstance(value, dict) or value.get("schema_version") != 1 or value.get("date") != day or not isinstance(value.get("items"), dict):
+        raise src.SourceError("evidence", "invalid date evidence manifest")
+    snapshot = None
+    if any(item.get("metadata_evidence", {}).get("status") == "verified" for item in value["items"].values() if isinstance(item, dict)):
+        snapshot, snapshot_receipt = _metadata_snapshot(root)
+    for item in value["items"].values():
+        if not isinstance(item, dict) or item.get("evidence_sha256") != value_hash({k: v for k, v in item.items() if k != "evidence_sha256"}):
+            raise src.SourceError("evidence", "evidence item checksum mismatch")
+        _validate_receipt(root, item.get("original_verification", {}))
+        metadata = item.get("metadata_evidence", {})
+        if metadata.get("status") == "verified":
+            path = (Path(root) / metadata["snapshot_path"]).resolve()
+            expected = (Path(root) / "state/daily/http-cache/aihot-selected-bootstrap.json").resolve()
+            if path != expected or snapshot_receipt.get("sha256") != metadata.get("snapshot_sha256"):
+                raise src.SourceError("evidence", "metadata snapshot checksum mismatch")
+            candidate = snapshot.get(metadata.get("aihot_id"))
+            normalized = src.aihot_items({"items": [candidate]})[0] if candidate else None
+            if (not normalized or metadata.get("aihot_id") != item.get("aihot_id")
+                    or normalized["summary"] != metadata.get("summary") or normalized["url"] != metadata.get("original_url")
+                    or snapshot_receipt.get("asOf") != metadata.get("snapshot_as_of")
+                    or snapshot_receipt.get("fetched_at") != metadata.get("checked_at")):
+                raise src.SourceError("evidence", "metadata does not match receipted upstream item")
+    return value
+
+
+def fingerprint(root, day):
+    if not manifest_path(root, day).exists():
+        return None
+    value = load(root, day)
+    meaningful = {}
+    for key, item in value["items"].items():
+        checked = {k: v for k, v in item["original_verification"].items()
+                   if k not in {"checked_at", "attempts", "next_retry_at", "receipt_path", "redirect_chain"}}
+        meaningful[key] = {"original_url": item["original_url"], "raw_sha256": item["raw_sha256"],
+                           "metadata_evidence": item["metadata_evidence"], "original_verification": checked}
+    return value_hash(meaningful)
+
+
+def receipt_fingerprint(root, day):
+    path = manifest_path(root, day)
+    return src.digest(path.read_bytes()) if path.exists() else None
+
+
+def fields(fact, item=None):
+    metadata = {"status": "complete" if fact["display_summary"] else "pending", "reason": "upstream_summary_available" if fact["display_summary"] else "missing_upstream_summary",
+                "checked_at": None, "attempts": 0, "next_retry_at": None}
+    checked = {"status": "unverified", "reason": "original_evidence_not_collected", "requested_url": fact["original_url"],
+               "checked_at": None, "attempts": 0, "next_retry_at": None, "historical_availability": "unknown", "historical_limitation": LIMITATION}
+    if item:
+        if item.get("original_url") != fact["original_url"] or item.get("raw_sha256") != fact["raw_sha256"] or item.get("aihot_id") != fact.get("aihot_id"):
+            raise src.SourceError("evidence", "evidence source binding mismatch")
+        metadata = item["metadata_evidence"]
+        checked = item["original_verification"]
+    complete = bool(fact["display_summary"] or metadata.get("summary"))
+    result = {"metadata_status": "complete" if complete else "pending", "metadata_evidence": metadata,
+              "original_verification": checked, "evidence_sha256": item.get("evidence_sha256") if item else None,
+              "url_status": "reachable" if checked["status"] == "verified_content" else "verification_unavailable",
+              "url_checked_at": checked.get("checked_at"), "requires_manual_review": not complete or checked["status"] != "verified_content"}
+    if not fact["display_summary"] and metadata.get("status") == "verified":
+        result.update(aihot_summary=metadata["summary"], display_summary=metadata["summary"], aihot_summary_status="verified",
+                      summary_origin="current_selected_metadata", published_at=fact.get("published_at") or metadata.get("published_at"))
+    return result
+
+
+def _metadata_snapshot(root):
+    path = Path(root) / "state/daily/http-cache/aihot-selected-bootstrap.json"
+    receipt = src.read_json(path.with_suffix(".receipt.json"), {})
+    if not receipt.get("complete"):
+        return {}, None
+    snapshot, receipt = src._selected_bootstrap(root, None)  # Complete-only local validation never fetches.
+    return {item.get("id"): item for item in snapshot["items"] if isinstance(item, dict)}, receipt
+
+
+def _store_probe(root, client, checked):
+    objects = Path(root) / "state/daily/evidence/objects"
+    body_path = None
+    if client.last_body is not None:
+        path = objects / (src.digest(client.last_body) + ".body")
+        if not path.exists():
+            src.atomic_write(path, client.last_body)
+        body_path = str(path.relative_to(root))
+    receipt = {"verification": checked, "body_path": body_path}
+    path = objects / (value_hash(receipt) + ".receipt.json")
+    if not path.exists():
+        src.write_json(path, receipt)
+    return {**checked, "receipt_path": str(path.relative_to(root))}
+
+
+def collect(root, day, client=None, max_requests=50, refresh=False, probe=True):
+    from .daily_generation import canonical, trusted_facts
+    root = Path(root)
+    states = src.verify(root, day)
+    facts = trusted_facts(root, day, states, attach_evidence=False)
+    previous = load(root, day)
+    client = client or OriginalClient()
+    snapshot, snapshot_receipt = _metadata_snapshot(root)
+    items, requests = {}, 0
+    for fact in facts:
+        key = fact["canonical_key"]
+        old = previous["items"].get(key, {})
+        if old.get("raw_sha256") != fact["raw_sha256"] or old.get("original_url") != fact["original_url"]:
+            old = {}
+        defaults = fields(fact)
+        metadata = old.get("metadata_evidence", defaults["metadata_evidence"])
+        if fact.get("aihot_id") and not fact["display_summary"]:
+            candidate = snapshot.get(fact["aihot_id"])
+            normalized = src.aihot_items({"items": [candidate]})[0] if candidate else None
+            if normalized and normalized["summary"] and canonical(normalized["url"]) == key:
+                metadata = {"status": "verified", "reason": "current_selected_snapshot_metadata", "summary": normalized["summary"],
+                            "published_at": normalized.get("publishedAt"), "checked_at": snapshot_receipt.get("fetched_at"),
+                            "attempts": 0, "next_retry_at": None, "snapshot_path": "state/daily/http-cache/aihot-selected-bootstrap.json",
+                            "snapshot_sha256": snapshot_receipt["sha256"], "snapshot_as_of": snapshot_receipt["asOf"],
+                            "snapshot_receipt_path": "state/daily/http-cache/aihot-selected-bootstrap.receipt.json",
+                            "aihot_id": fact["aihot_id"], "original_url": normalized["url"], "historical_limitation": LIMITATION}
+            else:
+                metadata = {**metadata, "status": "unavailable", "reason": "missing_upstream_summary;local_snapshot_metadata_unavailable;metadata_endpoint_not_documented"}
+        cache_path = root / "state/daily/evidence/url-cache" / (src.digest(key.encode()) + ".json")
+        checked = old.get("original_verification") or defaults["original_verification"]
+        cached = src.read_json(cache_path)
+        if cached and (cached.get("checked_at") or "") >= (checked.get("checked_at") or ""):
+            checked = cached
+        _validate_receipt(root, checked)
+        retry_at = checked.get("next_retry_at")
+        retry_due = not retry_at or src.parse_time(retry_at) <= src.utc_now()
+        needs = checked["status"] == "unverified" or checked["status"] in RETRYABLE and retry_due
+        if probe and requests < max_requests and (refresh or needs):
+            attempts = checked.get("attempts", 0) + 1
+            checked = {**client.probe(fact["original_url"]), "attempts": attempts}
+            if checked["status"] in RETRYABLE:
+                delay = min(14400, 60 * 2 ** min(attempts - 1, 8))
+                if src.parse_time(checked["next_retry_at"]) < src.utc_now() + timedelta(seconds=delay):
+                    checked["next_retry_at"] = src.timestamp(src.utc_now() + timedelta(seconds=delay))
+            checked = _store_probe(root, client, checked)
+            src.write_json(cache_path, checked)
+            requests += 1
+        item = {"original_url": fact["original_url"], "aihot_id": fact.get("aihot_id"), "raw_sha256": fact["raw_sha256"], "metadata_evidence": metadata, "original_verification": checked}
+        item["evidence_sha256"] = value_hash(item)
+        items[key] = item
+    value = {"schema_version": 1, "date": day, "items": items}
+    if value != previous:
+        path = manifest_path(root, day)
+        if path.exists():
+            old_body = path.read_bytes()
+            src.atomic_write(root / "state/daily/evidence/revisions" / day / (src.digest(old_body) + ".json"), old_body)
+        src.write_json(path, value)
+    return value

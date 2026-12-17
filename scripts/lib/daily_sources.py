@@ -287,8 +287,6 @@ def aihot_items(raw, date=None):
     for item in values:
         if not isinstance(item, dict):
             raise SourceError("content", "AIhot item must be an object")
-        if historical and (not isinstance(item.get("summary"), str) or not item["summary"].strip()):
-            continue
         if snapshot:
             basis = item.get("time_basis")
             if basis not in {"publishedAt", "discoveredAt"} or (basis == "discoveredAt" and item.get("publishedAt")):
@@ -303,7 +301,7 @@ def aihot_items(raw, date=None):
         if source is not None and not isinstance(source, (str, dict)):
             raise SourceError("content", "AIhot source must be a name or object")
         original = links.get("original") or item.get("url")
-        for field in ("id", "title", "summary"):
+        for field in ("id", "title"):
             if not isinstance(item.get(field), str) or not item[field].strip():
                 raise SourceError("content", "AIhot item missing " + field)
         if not isinstance(original, str) or urlsplit(original).scheme not in ("http", "https"):
@@ -311,7 +309,11 @@ def aihot_items(raw, date=None):
         if item["id"] in seen:
             continue
         seen.add(item["id"])
-        result.append({**item, "url": original,
+        summary = item.get("summary")
+        if summary is not None and not isinstance(summary, str):
+            raise SourceError("content", "AIhot summary must be text or null")
+        summary = summary if isinstance(summary, str) and summary.strip() else ""
+        result.append({**item, "summary": summary, "metadata_status": "complete" if summary else "pending", "url": original,
                        "permalink": links.get("aihot") or item.get("permalink") or "https://aihot.news/items/" + item["id"],
                        "source": source.get("name", "AIhot") if isinstance(source, dict) else source,
                        "source_url": links.get("aihot") or item.get("source_url") or item.get("permalink") or "https://aihot.news/items/" + item["id"],
@@ -324,17 +326,17 @@ def aihot_items(raw, date=None):
 extract_aihot_items = aihot_items
 
 
-def aihot_exclusions(raw):
+def aihot_pending(raw):
     report = raw.get("report")
     if not isinstance(report, dict):
         return []
     values = [item for section in report.get("sections", []) for item in section.get("items", [])]
     values += report.get("flashes", []) + report.get("highlights", [])
-    excluded = {}
+    pending = {}
     for item in values:
         if not isinstance(item.get("summary"), str) or not item["summary"].strip():
-            excluded[item.get("id")] = {"id": item.get("id"), "reason": "missing_upstream_summary"}
-    return list(excluded.values())
+            pending[item.get("id")] = {"id": item.get("id"), "reason": "missing_upstream_summary"}
+    return list(pending.values())
 
 
 def validate_raw(name, body, date=None):
@@ -767,7 +769,7 @@ def prefetch(data_root, date, historical=None, client=None, code_root=None, forc
     if sources["aihot"]["status"] == "ok":
         raw = json_body((active / f"{date}-aihot-raw.json").read_bytes())
         write_json(active / f"{date}-aihot-items.json", {"date": date, "raw_sha256": sources["aihot"]["sha256"],
-                   "items": aihot_items(raw, date), "excluded_items": aihot_exclusions(raw)})
+                   "items": aihot_items(raw, date), "pending_items": aihot_pending(raw), "excluded_items": []})
     manifest = {"schema_version": 2, "date": date, "ingest_mode": "strict", "ready": sources["aihot"]["status"] == "ok",
                 "all_complete": all(s["status"] == "ok" for s in sources.values()), "prefetch_at": timestamp(),
                 "prefetch_host": "terminal", "min_aihot_items": 1,

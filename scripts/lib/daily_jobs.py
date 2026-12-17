@@ -11,6 +11,7 @@ import subprocess
 import uuid
 
 from . import daily_sources as src
+from . import daily_evidence as ev
 
 FIRST = src.parse_date("2026-11-30")
 LAST = src.parse_date("2026-12-13")
@@ -74,7 +75,7 @@ def retry_failure(state, error):
 
 class Worker:
     def __init__(self, data_root, code_root=None, workbench_root=None, database=None,
-                 fetch=None, runtime=None, generator=None, importer=None):
+                 fetch=None, runtime=None, generator=None, importer=None, evidence_collector=None):
         self.root = Path(data_root).resolve()
         self.code = Path(code_root or Path(__file__).resolve().parents[2]).resolve()
         self.workbench = Path(workbench_root).resolve() if workbench_root else None
@@ -84,6 +85,7 @@ class Worker:
         self.control_dir = self.daily / "control"
         self.locks_dir = self.daily / "locks"
         self.fetch = fetch or src.prefetch
+        self.evidence_collector = evidence_collector or ev.collect
         if runtime is None:
             from .daily_runtime import Runtime
             runtime = Runtime(self.root)
@@ -264,13 +266,16 @@ class Worker:
             return
         try:
             states = src.verify(self.root, day)
+            if not report_only:
+                self.evidence_collector(self.root, day)
+            evidence_fingerprint = ev.fingerprint(self.root, day)
         except (ValueError, src.SourceError, OSError):
-            job["report"].update(status="failed" if report_only else "pending", error="verified AIhot source required")
+            job["report"].update(status="failed" if report_only else "pending", error="verified sources and intact evidence required")
             self.save(job)
             return
         current = fingerprint(states)
         report = job["report"]
-        if report.get("source_fingerprint") == current and self._published_valid(job):
+        if report.get("source_fingerprint") == current and report.get("evidence_fingerprint") == evidence_fingerprint and self._published_valid(job):
             self._import(job)
             return
         if report.get("status") == "failed" and not due(report):

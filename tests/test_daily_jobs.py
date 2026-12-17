@@ -26,6 +26,7 @@ class RecoveryTests(unittest.TestCase):
         self.temp.cleanup()
     def worker(self, **kwargs):
         self.assertIsNotNone(jobs, "persistent recovery worker must exist")
+        kwargs.setdefault("evidence_collector", lambda *_: None)
         return jobs.Worker(self.root, self.code, **kwargs)
     def raw(self, day=DATE, supplement=True):
         active = self.root / "state/daily/active"

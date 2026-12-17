@@ -82,8 +82,12 @@ class SourceTests(unittest.TestCase):
         (self.active / f"{self.date}-aihot-raw.json").write_text(json.dumps(raw))
         self.m.prefetch(self.root, self.date, historical=True)
         normalized = json.loads((self.active / f"{self.date}-aihot-items.json").read_text())
-        self.assertEqual(len(normalized["items"]), 1)
-        self.assertEqual(normalized["excluded_items"], [{"id": "flash", "reason": "missing_upstream_summary"}])
+        self.assertEqual(len(normalized["items"]), 2)
+        pending = next(item for item in normalized["items"] if item["id"] == "flash")
+        self.assertEqual(pending["summary"], "")
+        self.assertEqual(pending["metadata_status"], "pending")
+        self.assertEqual(normalized["pending_items"], [{"id": "flash", "reason": "missing_upstream_summary"}])
+        self.assertEqual(normalized["excluded_items"], [])
 
     def test_live_endpoint_cannot_be_used_for_a_past_date(self):
         with self.assertRaises(self.m.SourceError) as caught:

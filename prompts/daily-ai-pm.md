@@ -54,11 +54,11 @@ Phase 1 — 从 Terminal prefetch raw 映射（禁止 sandbox curl）：
    - published_at ← item.publishedAt（ISO8601；缺失则 null）
    - aihot_summary ← item.summary（verbatim，禁止改写/压缩）
    - display_summary ← item.summary（同 aihot_summary）
-   - aihot_summary_status ← verified
+   - aihot_summary_status ← verified（仅上游摘要来源）；summary 缺失则 pending_metadata，metadata_status=pending，两个摘要字段保持空字符串，保留标题/链接/原始来源供 Web 检查
    - source_origin ← aggregator；source_role ← daily_discovery
 3. 硬门禁（写入 JSONL 前自检）：
    - 无 aihot_id → aihot_summary 必须为空，aihot_summary_status=not_applicable
-   - 有 aihot_id → aihot_summary 非空且来自 raw item.summary；禁止自写一句压缩
+   - 有 aihot_id 且上游摘要存在 → aihot_summary 来自 raw item.summary 或有验证回执的当前 selected 元数据，verbatim；缺摘要保持空字符串并标注 pending_metadata，禁止自写补齐
    - 禁止用 ai-bot.cn 内容填入 aihot_summary；禁止 10 条共用同一列表 source_url
 4. GitHub / arXiv 补充 — **仅读 prefetch raw，禁止 sandbox curl**（映射见 docs/supplemental-prefetch-api.md）：
    a. arXiv：仅当 manifest.sources.arxiv.status==ok **且** state/daily/active/YYYY-MM-DD-arxiv-raw.xml 存在 → 解析 Atom `<entry>` 补充 longlist：
@@ -90,7 +90,7 @@ Phase 1 — 从 Terminal prefetch raw 映射（禁止 sandbox curl）：
 
 每条 JSONL link object 至少包含：
 id, date, title, original_url, source_url, source_origin, source_name, source_mix_note, aihot_id, aihot_summary, aihot_summary_status, discovery_summary, codex_summary, display_summary, published_at, priority, reading_pack_status, suggested_pool, human_status, final_pool, canonical_key, duplicate_status, novelty_reason, practice_fit, reason, priority_rationale, pool_rationale, content_tags, read_reason, focus_direction。
-其中：aihot_summary 仅 AIhot API verified 条目；discovery_summary 供非 AIhot 聚合页摘要；display_summary：verified AIhot 条目等于 aihot_summary（verbatim，禁止为修「今天」而改写）；published_at 来自 raw 或 null。reading_pack_status=selected 时 priority_rationale 与 pool_rationale 必填（各一句，供人工二次分类）。content_tags 为 1-2 个内容标签数组（从 docs/ingestion-normalization.md §6 Content Tags 词表选取，如 agent、eval、2B、Vibe Coding），供 UI chip 与后续 Obsidian 双链预留。read_reason/focus_direction 所有阅读包条目（reading_pack_status=selected）都填写。去重/保留说明只写入 novelty_reason，reason 不得复述。
+其中：aihot_summary 仅 AIhot API verified 条目；discovery_summary 供非 AIhot 聚合页摘要；display_summary：verified AIhot 条目等于 aihot_summary（verbatim，禁止为修「今天」而改写）；published_at 来自 raw 或 null。metadata_status、metadata_evidence、original_verification、evidence_sha256 由运行器从可信来源回执附加。original_verification.status=verified_content 且 metadata_status=complete 时才可依 policy 入选，需核对网页标题/正文片段与发现记录是否一致。pending_metadata 保留可见且 reading_pack_status=not_selected。reading_pack_status=selected 时 priority_rationale 与 pool_rationale 必填（各一句，供人工二次分类）。content_tags 为 1-2 个内容标签数组（从 docs/ingestion-normalization.md §6 Content Tags 词表选取，如 agent、eval、2B、Vibe Coding），供 UI chip 与后续 Obsidian 双链预留。read_reason/focus_direction 所有阅读包条目（reading_pack_status=selected）都填写。去重/保留说明只写入 novelty_reason，reason 不得复述。
 
 写入规则：
 - 所有采集链接先写入 state/daily/active/YYYY-MM-DD-links.jsonl。
@@ -136,7 +136,7 @@ id, date, title, original_url, source_url, source_origin, source_name, source_mi
 - 候选池建议只作为每条链接的状态字段和 UI 标签输出，不要额外生成“候选池建议表”段落。
 - 产品/工程建议只作为每条链接的 reason / priority_rationale / pool_rationale 进入 Web 端建议卡。
 - 不要为了凑数加入不可验证、过期或低质量链接。
-- 每条链接都要有 display_summary；AIhot 来源直接复用 aihot_summary，不改写。
+- 摘要存在时 display_summary 直接复用上游原文。缺少真实摘要的已采集记录保持摘要为空并显示待补充状态，保留实际标题、链接与原始来源。
 - 事实、AIhot 摘要、Codex 判断分离；剩余链接以事实摘要为主，克制解读。
 - 去重/保留原因只写入 novelty_reason，并在报告中只呈现一次，reason 不复述。
 - duplicate_7d / duplicate_suppressed 只进 JSONL，不进 §3；§1 披露 excluded_remaining_7d_dup。
