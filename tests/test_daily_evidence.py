@@ -122,6 +122,16 @@ class EvidenceTests(unittest.TestCase):
         repaired = ev.collect(self.root, day, client=client)
         self.assertEqual(next(iter(repaired["items"].values()))["original_verification"], checks[1])
 
+    def test_unfinished_html_tag_is_unavailable_at_eof(self):
+        unfinished = b'<article><a href="' + b"x" * 250
+        for body in (unfinished, ARTICLE + unfinished):
+            with self.subTest(has_article=body.startswith(ARTICLE)):
+                client = self.client(lambda u, a: src.HttpResponse(200, {"Content-Type": "text/html"}, body, u))
+                checked = client.probe("https://example.com/article")
+                self.assertEqual(checked["status"], "content_unavailable")
+                self.assertEqual(checked["reason"], "malformed_original_content")
+                self.assertEqual(checked["extracted_text"], "")
+
     def test_legacy_cache_reuses_success_only_for_identical_request(self):
         url = "https://arxiv.org/abs/2410.01234v1"
         self.set_original_url(DATE, url)
@@ -139,6 +149,31 @@ class EvidenceTests(unittest.TestCase):
         self.set_original_url(day, url.replace("v1", "v2"))
         pending = ev.collect(self.root, day, probe=False)
         self.assertEqual(next(iter(pending["items"].values()))["original_verification"]["status"], "unverified")
+
+    def test_legacy_success_survives_overwrite_of_its_canonical_slot(self):
+        bare = "https://example.com/article"
+        tracked = bare + "?utm_source=feed"
+        self.set_original_url(DATE, tracked)
+        first = ev.collect(self.root, DATE, client=self.client())
+        checked = first["items"][bare]["original_verification"]
+        cache = self.root / "state/daily/evidence/url-cache"
+        tracked_path = cache / (src.digest(tracked.encode()) + ".json")
+        bare_path = cache / (src.digest(bare.encode()) + ".json")
+        tracked_path.rename(bare_path)
+
+        self.set_original_url("2026-12-03", bare)
+        ev.collect(self.root, "2026-12-03", client=self.client())
+        self.assertEqual(src.read_json(bare_path)["requested_url"], bare)
+        self.assertEqual(src.read_json(tracked_path), checked)
+
+        day = "2026-12-04"
+        self.set_original_url(day, tracked)
+        client = self.client(lambda *_: self.fail("migrated success must be reused"))
+        self.assertEqual(ev.collect(self.root, day, client=client)["items"][bare]["original_verification"], checked)
+        receipt = src.read_json(self.root / checked["receipt_path"])
+        (self.root / receipt["body_path"]).write_bytes(b"corrupt")
+        with self.assertRaisesRegex(src.SourceError, "checksum mismatch"):
+            ev.collect(self.root, day, client=client)
 
     def test_useful_html_is_original_evidence_but_invalid_as_api_json(self):
         value = self.collect()
@@ -385,12 +420,17 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(success, repeated)
 
 
-    def seed_missing_summary_metadata(self):
+    def seed_missing_summary_metadata(self, url=None, *, remove_date=False):
         self.require()
-        self.raw()
+        if url is None:
+            self.raw()
+        else:
+            self.set_original_url(DATE, url)
         path = self.root / "state/daily/active" / (DATE + "-aihot-raw.json")
         raw = src.read_json(path)
         raw["items"][0]["summary"] = ""
+        if remove_date:
+            del raw["items"][0]["publishedAt"]
         path.write_text(json.dumps(raw))
         manifest_path = path.with_name(DATE + "-ingest-manifest.json")
         manifest = src.read_json(manifest_path)
@@ -418,15 +458,8 @@ class EvidenceTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), original)
 
     def test_optional_publication_date_is_bound_to_upstream_on_reload(self):
-        path, _, metadata = self.seed_missing_summary_metadata()
-        raw = src.read_json(path)
-        del raw["items"][0]["publishedAt"]
-        src.write_json(path, raw)
-        manifest_path = path.with_name(DATE + "-ingest-manifest.json")
-        manifest = src.read_json(manifest_path)
-        manifest["sources"]["aihot"]["sha256"] = src.digest(path.read_bytes())
-        src.write_json(manifest_path, manifest)
-        for date in (None, "2026-12-02", "2026-12-02T08:00:00Z"):
+        _, _, metadata = self.seed_missing_summary_metadata(remove_date=True)
+        for date in (None, "2026-12-02", "2026-12-02T08:00:00Z", "2026-12-02T08:00:00.25+08:00"):
             with self.subTest(date=date):
                 snapshot_fixtures.SnapshotTests.cache_seed(self, [{**metadata, "publishedAt": date}])
                 ev.collect(self.root, DATE, client=self.client(), probe=False)
@@ -434,6 +467,9 @@ class EvidenceTests(unittest.TestCase):
                 fact = gen.trusted_facts(self.root, DATE, states)[0]
                 self.assertEqual(fact["published_at"], date)
                 self.assertEqual(fact["metadata_status"], "complete")
+                headline = gen._headline({**fact, "priority": "P2", "suggested_pool": "product",
+                                          "content_tags": ["agent"], "reading_pack_status": "not_selected"}, False)
+                self.assertIn("新闻日期：" + (date[:10] if date else "未披露"), headline)
                 evidence_path = ev.manifest_path(self.root, DATE)
                 evidence = src.read_json(evidence_path)
                 item = next(iter(evidence["items"].values()))
@@ -443,6 +479,50 @@ class EvidenceTests(unittest.TestCase):
                 fact = gen.trusted_facts(self.root, DATE, states)[0]
                 self.assertIsNone(fact["published_at"])
                 self.assertEqual(fact["metadata_status"], "pending")
+
+    def test_optional_publication_date_rejects_basic_and_week_forms(self):
+        _, _, metadata = self.seed_missing_summary_metadata(remove_date=True)
+        for date in ("20261202", "2026-W49-3"):
+            with self.subTest(date=date):
+                snapshot_fixtures.SnapshotTests.cache_seed(self, [{**metadata, "publishedAt": date}])
+                ev.collect(self.root, DATE, client=self.client(), probe=False)
+                fact = gen.trusted_facts(self.root, DATE, src.verify(self.root, DATE))[0]
+                self.assertEqual(fact["metadata_status"], "pending")
+                self.assertIn("local_snapshot_item_invalid", fact["metadata_evidence"]["reason"])
+                self.assertIsNone(fact["published_at"])
+
+    def test_metadata_url_binding_keeps_arxiv_versions_and_normalizes_tracking(self):
+        cases = (
+            ("https://example.com/article?utm_source=feed", "https://example.com/article"),
+            ("https://arxiv.org/abs/2410.01234v2", "https://export.arxiv.org/abs/2410.01234v2"),
+        )
+        for url, matching_url in cases:
+            with self.subTest(url=url):
+                _, _, metadata = self.seed_missing_summary_metadata(url, remove_date=True)
+                matching = {**metadata, "url": matching_url, "publishedAt": "2026-12-01"}
+                snapshot_fixtures.SnapshotTests.cache_seed(self, [matching])
+                result = ev.collect(self.root, DATE, client=self.client(), probe=False)
+                fact = gen.trusted_facts(self.root, DATE, src.verify(self.root, DATE))[0]
+                self.assertEqual(fact["display_summary"], matching["summary"])
+                self.assertEqual(fact["published_at"], "2026-12-01")
+
+        wrong = {**matching, "url": matching_url.replace("v2", "v1")}
+        self.assertEqual(gen.canonical(url), gen.canonical(wrong["url"]))
+        snapshot_fixtures.SnapshotTests.cache_seed(self, [wrong])
+        # Simulate a legacy manifest that accepted the versionless canonical match.
+        receipt = src.read_json(self.cache / "aihot-selected-bootstrap.receipt.json")
+        item = result["items"][gen.canonical(url)]
+        item["metadata_evidence"].update(original_url=wrong["url"], snapshot_sha256=receipt["sha256"])
+        item["evidence_sha256"] = ev.value_hash({k: v for k, v in item.items() if k != "evidence_sha256"})
+        src.write_json(ev.manifest_path(self.root, DATE), result)
+        states = src.verify(self.root, DATE)
+        for recollect in (False, True):
+            if recollect:
+                ev.collect(self.root, DATE, client=self.client(), probe=False)
+            fact = gen.trusted_facts(self.root, DATE, states)[0]
+            self.assertEqual(fact["metadata_status"], "pending")
+            self.assertEqual(fact["display_summary"], "")
+            self.assertIsNone(fact["published_at"])
 
     def test_malformed_optional_snapshot_receipt_keeps_pending_record_visible(self):
         path, original, _metadata = self.seed_missing_summary_metadata()

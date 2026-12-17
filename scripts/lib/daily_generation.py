@@ -36,14 +36,15 @@ class GenerationError(Exception):
         self.kind = kind
 
 
-def canonical(url):
+def canonical(url, *, keep_arxiv_version=False):
     value = urlsplit(url)
     host = (value.hostname or "").lower()
     path = value.path.rstrip("/") or "/"
     if host == "github.com" and len(path.strip("/").split("/")) == 2:
         return path.strip("/").lower().removesuffix(".git")
     if host in {"arxiv.org", "export.arxiv.org"} and path.startswith("/abs/"):
-        return "arxiv:" + re.sub(r"v\d+$", "", path[5:])
+        paper = path[5:]
+        return "arxiv:" + (paper if keep_arxiv_version else re.sub(r"v\d+$", "", paper))
     query = sorted((k, v) for k, v in parse_qsl(value.query, keep_blank_values=True)
                    if not k.lower().startswith("utm_") and k.lower() not in {"fbclid", "gclid"})
     return urlunsplit((value.scheme.lower(), value.netloc.lower(), path, urlencode(query), ""))

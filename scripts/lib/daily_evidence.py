@@ -209,6 +209,9 @@ def extract_content(response):
         parser = ArticleText()
         try:
             parser.feed(text)
+            # At EOF HTMLParser.close() can emit unfinished markup as text.
+            if parser.rawdata.startswith("<"):
+                return "content_unavailable", "malformed_original_content", "", ""
             parser.close()
         except (AssertionError, ValueError):
             return "content_unavailable", "malformed_original_content", "", ""
@@ -315,6 +318,14 @@ def _validate_receipt(root, checked):
         raise src.SourceError("evidence", "verified original has no matching extracted evidence")
 
 
+def _metadata_url_matches(candidate_url, original_url):
+    from .daily_generation import canonical
+
+    return (isinstance(original_url, str)
+            and canonical(candidate_url, keep_arxiv_version=True)
+            == canonical(original_url, keep_arxiv_version=True))
+
+
 def load(root, day, *, repairing=False):
     path = manifest_path(root, day)
     if not path.exists():
@@ -345,6 +356,7 @@ def load(root, day, *, repairing=False):
                 normalized = _normalize_metadata(candidate)
                 if (not normalized or metadata.get("aihot_id") != item.get("aihot_id")
                         or normalized["summary"] != metadata.get("summary") or normalized["url"] != metadata.get("original_url")
+                        or not _metadata_url_matches(normalized["url"], item.get("original_url"))
                         or normalized["publishedAt"] != metadata.get("published_at")
                         or snapshot_receipt.get("asOf") != metadata.get("snapshot_as_of")
                         or snapshot_receipt.get("fetched_at") != metadata.get("checked_at")):
@@ -429,8 +441,13 @@ def _normalize_metadata(candidate):
     if candidate is None:
         return None
     normalized = src.aihot_items({"items": [candidate]})[0]
-    if normalized["publishedAt"] is not None:
-        src.parse_time(normalized["publishedAt"])
+    published = normalized["publishedAt"]
+    if published is not None:
+        if not isinstance(published, str) or not re.fullmatch(
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}"
+                r"(?:\.[0-9]+)?(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9]))?", published):
+            raise src.SourceError("date", "expected YYYY-MM-DD or an RFC 3339 publication timestamp")
+        src.parse_time(published.upper())
     return normalized
 
 
@@ -465,15 +482,35 @@ def collect(root, day, client=None, max_requests=50, refresh=False, probe=True, 
     if any(fact.get("aihot_id") and not fact["display_summary"] for fact in facts):
         snapshot, snapshot_receipt, snapshot_error = _optional_metadata_snapshot(root)
 
+    def cache_path_for(url):
+        return root / "state/daily/evidence/url-cache" / (src.digest(url.encode()) + ".json")
+
     def cached_verification(fact):
         url = fact["original_url"]
-        folder = root / "state/daily/evidence/url-cache"
-        path = folder / (src.digest(url.encode()) + ".json")
+        path = cache_path_for(url)
         cached = src.read_json(path)
         if cached is None and url != fact["canonical_key"]:
             # A legacy canonical cache entry is reusable only for the exact request.
-            cached = src.read_json(folder / (src.digest(fact["canonical_key"].encode()) + ".json"))
+            cached = src.read_json(cache_path_for(fact["canonical_key"]))
         return path, cached if cached and cached.get("requested_url") == url else None
+
+    def preserve_legacy_success(path, url):
+        # The exact URL can hash to a legacy canonical slot owned by another request.
+        legacy = src.read_json(path)
+        if not isinstance(legacy, dict) or legacy.get("status") != "verified_content":
+            return
+        requested = legacy.get("requested_url")
+        if not isinstance(requested, str) or requested == url:
+            return
+        try:
+            if cache_path_for(canonical(requested)) != path:
+                return
+            _validate_receipt(root, legacy)
+        except (src.SourceError, OSError, ValueError, TypeError, AttributeError):
+            return
+        exact_path = cache_path_for(requested)
+        if not exact_path.exists():
+            src.write_json(exact_path, legacy)
 
     if retry_failed:
         def retry_order(fact):
@@ -503,7 +540,7 @@ def collect(root, day, client=None, max_requests=50, refresh=False, probe=True, 
             except (src.SourceError, KeyError, TypeError, ValueError) as exc:
                 normalized = None
                 metadata_error = "local_snapshot_item_invalid;" + str(exc)
-            if normalized and normalized["summary"] and canonical(normalized["url"]) == key:
+            if normalized and normalized["summary"] and _metadata_url_matches(normalized["url"], fact["original_url"]):
                 metadata = {"status": "verified", "reason": "current_selected_snapshot_metadata", "summary": normalized["summary"],
                             "published_at": normalized.get("publishedAt"), "checked_at": snapshot_receipt.get("fetched_at"),
                             "attempts": 0, "next_retry_at": None, "snapshot_path": "state/daily/http-cache/aihot-selected-bootstrap.json",
@@ -531,6 +568,7 @@ def collect(root, day, client=None, max_requests=50, refresh=False, probe=True, 
                 if src.parse_time(checked["next_retry_at"]) < src.utc_now() + timedelta(seconds=delay):
                     checked["next_retry_at"] = src.timestamp(src.utc_now() + timedelta(seconds=delay))
             checked = _store_probe(root, client, checked)
+            preserve_legacy_success(cache_path, fact["original_url"])
             src.write_json(cache_path, checked)
             requests += 1
         item = {"original_url": fact["original_url"], "aihot_id": fact.get("aihot_id"), "raw_sha256": fact["raw_sha256"], "metadata_evidence": metadata, "original_verification": checked}
