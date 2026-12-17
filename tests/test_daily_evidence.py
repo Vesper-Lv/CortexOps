@@ -307,6 +307,54 @@ class EvidenceTests(unittest.TestCase):
         snapshot_fixtures.SnapshotTests.cache_seed(self, [metadata])
         return path, original, metadata
 
+    def test_malformed_matching_snapshot_item_keeps_raw_record_pending(self):
+        path, original, metadata = self.seed_missing_summary_metadata()
+        for field, value in (("title", None), ("summary", 42)):
+            with self.subTest(field=field):
+                snapshot_fixtures.SnapshotTests.cache_seed(self, [{**metadata, field: value}])
+                result = ev.collect(self.root, DATE, client=self.client(), probe=False)
+                item = next(iter(result["items"].values()))
+                self.assertEqual(item["metadata_evidence"]["status"], "unavailable")
+                self.assertIn("local_snapshot_item_invalid", item["metadata_evidence"]["reason"])
+                fact = gen.trusted_facts(self.root, DATE, src.verify(self.root, DATE))[0]
+                self.assertEqual(fact["metadata_status"], "pending")
+                self.assertEqual(fact["aihot_summary"], "")
+                self.assertEqual(path.read_bytes(), original)
+
+    def test_malformed_optional_snapshot_receipt_keeps_pending_record_visible(self):
+        path, original, _metadata = self.seed_missing_summary_metadata()
+        receipt = self.root / "state/daily/http-cache/aihot-selected-bootstrap.receipt.json"
+        receipt.write_text("not valid JSON")
+        result = ev.collect(self.root, DATE, client=self.client(), probe=False)
+        item = next(iter(result["items"].values()))
+        self.assertEqual(item["metadata_evidence"]["status"], "unavailable")
+        self.assertIn("local_snapshot_metadata_invalid", item["metadata_evidence"]["reason"])
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_bounded_failed_retry_advances_past_earlier_static_failures(self):
+        self.raw()
+        path = self.root / "state/daily/active" / (DATE + "-aihot-raw.json")
+        raw = src.read_json(path)
+        seed = raw["items"][0]
+        raw["items"] = [{**seed, "id": "item-" + str(i), "url": "https://example.com/article-" + str(i)} for i in range(51)]
+        path.write_text(json.dumps(raw))
+        manifest_path = path.with_name(DATE + "-ingest-manifest.json")
+        manifest = src.read_json(manifest_path)
+        manifest["sources"]["aihot"]["sha256"] = src.digest(path.read_bytes())
+        src.write_json(manifest_path, manifest)
+        original = path.read_bytes()
+        calls = []
+        client = self.client(lambda url, addresses: calls.append(url) or src.HttpResponse(200, {"Content-Type": "text/html"}, b"<html>Loading...</html>", url))
+        ev.collect(self.root, DATE, client=client, max_requests=100)
+        calls.clear()
+        ev.collect(self.root, DATE, client=client, retry_failed=True, max_requests=50)
+        self.assertEqual(len(calls), 50)
+        calls.clear()
+        result = ev.collect(self.root, DATE, client=client, retry_failed=True, max_requests=50)
+        self.assertEqual(len(calls), 50)
+        self.assertTrue(all(item["original_verification"]["attempts"] >= 2 for item in result["items"].values()))
+        self.assertEqual(path.read_bytes(), original)
+
     def test_local_receipted_metadata_enriches_only_exact_ids_and_original_urls(self):
         path, original, metadata = self.seed_missing_summary_metadata()
         result = ev.collect(self.root, DATE, client=self.client(), probe=False)

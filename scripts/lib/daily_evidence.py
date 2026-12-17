@@ -403,7 +403,7 @@ def _optional_metadata_snapshot(root):
     try:
         snapshot, receipt = _metadata_snapshot(root)
         return snapshot, receipt, None
-    except src.SourceError as exc:
+    except (src.SourceError, OSError, ValueError, TypeError) as exc:
         return {}, None, "local_snapshot_metadata_invalid;" + str(exc)
 
 
@@ -437,6 +437,16 @@ def collect(root, day, client=None, max_requests=50, refresh=False, probe=True, 
     snapshot, snapshot_receipt, snapshot_error = {}, None, None
     if any(fact.get("aihot_id") and not fact["display_summary"] for fact in facts):
         snapshot, snapshot_receipt, snapshot_error = _optional_metadata_snapshot(root)
+    if retry_failed:
+        def retry_order(fact):
+            key = fact["canonical_key"]
+            checked = previous["items"].get(key, {}).get("original_verification", {})
+            cached = src.read_json(root / "state/daily/evidence/url-cache" / (src.digest(key.encode()) + ".json"))
+            if cached and (cached.get("checked_at") or "") >= (checked.get("checked_at") or ""):
+                checked = cached
+            return checked.get("attempts", 0), checked.get("checked_at") or "", key
+        # Earlier failures keep their place behind records that received fewer attempts.
+        facts = sorted(facts, key=retry_order)
     items, requests = {}, 0
     for fact in facts:
         key = fact["canonical_key"]
@@ -447,7 +457,12 @@ def collect(root, day, client=None, max_requests=50, refresh=False, probe=True, 
         metadata = old.get("metadata_evidence", defaults["metadata_evidence"])
         if fact.get("aihot_id") and not fact["display_summary"]:
             candidate = snapshot.get(fact["aihot_id"])
-            normalized = src.aihot_items({"items": [candidate]})[0] if candidate else None
+            metadata_error = snapshot_error
+            try:
+                normalized = src.aihot_items({"items": [candidate]})[0] if candidate else None
+            except (src.SourceError, KeyError, TypeError, ValueError) as exc:
+                normalized = None
+                metadata_error = "local_snapshot_item_invalid;" + str(exc)
             if normalized and normalized["summary"] and canonical(normalized["url"]) == key:
                 metadata = {"status": "verified", "reason": "current_selected_snapshot_metadata", "summary": normalized["summary"],
                             "published_at": normalized.get("publishedAt"), "checked_at": snapshot_receipt.get("fetched_at"),
@@ -456,7 +471,7 @@ def collect(root, day, client=None, max_requests=50, refresh=False, probe=True, 
                             "snapshot_receipt_path": "state/daily/http-cache/aihot-selected-bootstrap.receipt.json",
                             "aihot_id": fact["aihot_id"], "original_url": normalized["url"], "historical_limitation": LIMITATION}
             else:
-                metadata = _unavailable_metadata(snapshot_error)
+                metadata = _unavailable_metadata(metadata_error)
         cache_path = root / "state/daily/evidence/url-cache" / (src.digest(key.encode()) + ".json")
         checked = old.get("original_verification") or defaults["original_verification"]
         cached = src.read_json(cache_path)
