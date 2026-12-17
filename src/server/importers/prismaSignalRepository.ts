@@ -2,8 +2,9 @@ import type { PrismaClient } from "@prisma/client";
 import { prisma } from "@/server/db";
 import type { ImportRunCounts, SignalRepository } from "@/server/importers/runImport";
 import type { CandidateInput, SignalInput } from "@/server/importers/recordMapper";
+import { parseSignalRaw } from "@/server/signalRaw";
 
-export function createSignalRepository(client: Pick<PrismaClient, "importRun" | "signal" | "candidate">): SignalRepository {
+export function createSignalRepository(client: Pick<PrismaClient, "importRun" | "signal" | "candidate" | "auditLog">): SignalRepository {
   return {
   async createImportRun() {
     const run = await client.importRun.create({ data: {} });
@@ -12,6 +13,25 @@ export function createSignalRepository(client: Pick<PrismaClient, "importRun" | 
 
   async upsertSignal(input: SignalInput & { importRunId: string }) {
     const { recordKey, humanStatus, finalPool, readingPackStatus, status, priority, ...rest } = input;
+    const previous = await client.signal.findUnique({ where: { recordKey } });
+    const oldAI = parseSignalRaw(previous?.rawJson ?? "{}");
+    const matchesPreviousAI = previous && (previous.humanStatus ?? "pending") === "pending"
+      && previous.priority === (oldAI.aiPriority ?? null)
+      && previous.readingPackStatus === (oldAI.aiReadingPackStatus ?? null)
+      && previous.finalPool === (oldAI.aiFinalPool ?? null);
+    const humanAudit = matchesPreviousAI
+      ? await client.auditLog.findFirst({ where: { entityType: "signal", entityId: previous.id }, select: { id: true } })
+      : null;
+    const refreshAI = matchesPreviousAI && !humanAudit && previous.rawJson !== input.rawJson;
+    if (refreshAI) {
+      // A draft created after the ownership read changes updatedAt, including an
+      // edit that returns to the old AI values. Preserve that concurrent edit.
+      const refreshed = await client.signal.updateMany({
+        where: { id: previous.id, updatedAt: previous.updatedAt, rawJson: previous.rawJson },
+        data: { ...rest, priority, readingPackStatus, finalPool }
+      });
+      if (refreshed.count > 0) return;
+    }
     await client.signal.upsert({
       where: { recordKey },
       create: { recordKey, humanStatus, finalPool, readingPackStatus, status, priority, ...rest },

@@ -2,11 +2,9 @@ import Link from "next/link";
 import { BookOpen, CheckCircle2, ListChecks } from "lucide-react";
 import { WorkbenchPage } from "@/components/layout/workbench-page";
 import { ActiveTasksStrip } from "@/components/dashboard/active-tasks-strip";
-import { CandidateSupplementPanel } from "@/components/dashboard/candidate-supplement-panel";
 import { FivePartSummary } from "@/components/dashboard/five-part-summary";
 import { PracticePicker } from "@/components/dashboard/practice-picker";
-import { ReadingPack } from "@/components/dashboard/reading-pack";
-import { RemainingLinks } from "@/components/dashboard/remaining-links";
+import { DailyReadingWorkflow } from "@/components/dashboard/daily-reading-workflow";
 import { getDailyPageData } from "@/server/services/dailyView";
 import { getDailyReport, getDailySession } from "@/server/services/dailyReport";
 import { findPracticeTaskId, listActiveTasks } from "@/server/services/tasks";
@@ -57,11 +55,6 @@ export default async function TodayPage({ searchParams }: PageProps) {
       ? await findPracticeTaskId(date, session.selectedPracticeIndex)
       : null;
 
-  const candidatesWithId = view.candidates.filter(
-    (c): c is typeof c & { id: string } => typeof c.id === "string"
-  );
-  const showCandidates = !session?.candidatesDismissed && candidatesWithId.length > 0;
-
   return (
     <section className="mx-auto flex w-full max-w-6xl flex-col gap-6">
       <div className="max-w-3xl">
@@ -72,8 +65,10 @@ export default async function TodayPage({ searchParams }: PageProps) {
       <ActiveTasksStrip tasks={activeTasks} />
 
       <div className="rounded-md border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-        AI 已选 {view.selectedCount} 条进入阅读包 · 另有 {view.remainingCount} 条待归类 →{" "}
-        <Link href="/inbox/today" className="font-medium text-primary hover:underline">
+        已收集 {view.collectedCount} 条 · 原文内容已核验 {view.sourceVerifiedCount} 条 · 元数据待补全 {view.pendingMetadataCount} 条
+        <br />
+        AI 原始建议入选 {view.aiSelectedCount} 条 · 当前阅读包 {view.selectedCount} 条 · 未入选 {view.remainingCount} 条 ·{" "}
+        <Link href={`/inbox/today?date=${date}`} className="font-medium text-primary hover:underline">
           去 Inbox 分拣
         </Link>
       </div>
@@ -103,26 +98,7 @@ export default async function TodayPage({ searchParams }: PageProps) {
         </div>
       )}
 
-      <div>
-        <h3 className="mb-3 text-xl font-semibold text-foreground">今日 30 分钟阅读包</h3>
-        {view.readingPack.length > 0 ? (
-          <ReadingPack items={view.readingPack} />
-        ) : (
-          <p className="rounded-md border border-dashed border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
-            阅读包为空 — 可在{" "}
-            <Link href="/inbox/today" className="font-medium text-primary hover:underline">
-              Inbox/Today
-            </Link>{" "}
-            加入条目。
-          </p>
-        )}
-      </div>
-
-      <RemainingLinks items={remaining} />
-
-      {showCandidates && (
-        <CandidateSupplementPanel date={date} candidates={candidatesWithId} />
-      )}
+      <DailyReadingWorkflow key={date} date={date} items={view.readingPack} remaining={remaining} />
     </section>
   );
 }

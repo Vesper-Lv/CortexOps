@@ -18,7 +18,7 @@ async function fixture(bad = false) {
  await writeFile(path.join(root,`state/daily/jobs/${day}.json`),JSON.stringify({schema_version:1,date:day,paused:false,sources:Object.fromEntries(["aihot","github","arxiv"].map(s=>[s,{status:"ok",item_count:1}])),report:{status:"published",revision:2,links_sha256:hash(links),report_sha256:hash(report)},import:{status:"pending"}}));
 }
 function fakeClient() {
- const tx={importRun:{create:vi.fn(async()=>({id:"run"})),update:vi.fn()},signal:{upsert:vi.fn(),updateMany:vi.fn()},candidate:{upsert:vi.fn()},dailyReport:{upsert:vi.fn()}};
+ const tx={importRun:{create:vi.fn(async()=>({id:"run"})),update:vi.fn()},signal:{upsert:vi.fn(),updateMany:vi.fn(),findUnique:vi.fn()},auditLog:{findFirst:vi.fn()},candidate:{upsert:vi.fn()},dailyReport:{upsert:vi.fn()}};
  const transaction=vi.fn(async(fn:(v:unknown)=>Promise<unknown>)=>fn(tx));
  return {client:{$transaction:transaction} as unknown as PrismaClient,tx,transaction};
 }

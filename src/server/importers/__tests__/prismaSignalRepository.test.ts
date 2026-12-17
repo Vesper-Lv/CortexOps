@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CandidateInput, SignalInput } from "@/server/importers/recordMapper";
 
-const { signalUpsert, candidateUpsert, importRunCreate, importRunUpdate } = vi.hoisted(() => ({
+const { signalUpsert, signalFindUnique, signalUpdateMany, auditFindFirst, candidateUpsert, importRunCreate, importRunUpdate } = vi.hoisted(() => ({
   signalUpsert: vi.fn(),
+  signalFindUnique: vi.fn(),
+  signalUpdateMany: vi.fn(),
+  auditFindFirst: vi.fn(),
   candidateUpsert: vi.fn(),
   importRunCreate: vi.fn(),
   importRunUpdate: vi.fn()
@@ -14,7 +17,8 @@ vi.mock("@/server/db", () => ({
       create: importRunCreate,
       update: importRunUpdate
     },
-    signal: { upsert: signalUpsert },
+    signal: { upsert: signalUpsert, findUnique: signalFindUnique, updateMany: signalUpdateMany },
+    auditLog: { findFirst: auditFindFirst },
     candidate: { upsert: candidateUpsert }
   }
 }));
@@ -92,6 +96,9 @@ function baseCandidate(overrides: Partial<CandidateInput & { importRunId: string
 describe("prismaSignalRepository", () => {
   beforeEach(() => {
     signalUpsert.mockReset().mockResolvedValue({});
+    signalFindUnique.mockReset().mockResolvedValue(null);
+    signalUpdateMany.mockReset().mockResolvedValue({ count: 1 });
+    auditFindFirst.mockReset().mockResolvedValue(null);
     candidateUpsert.mockReset().mockResolvedValue({});
     importRunCreate.mockReset().mockResolvedValue({ id: "run1" });
     importRunUpdate.mockReset().mockResolvedValue({});
@@ -136,6 +143,40 @@ describe("prismaSignalRepository", () => {
     );
     expect(call.update.title).toBe("Updated title");
     expect(call.update).not.toHaveProperty("priority");
+  });
+
+  it("atomically refreshes untouched AI fields and their new raw evidence", async () => {
+    const oldRaw = JSON.stringify({ priority: "P1", final_pool: "knowledge_gap", reading_pack_status: "candidate" });
+    const updatedAt = new Date("2026-12-17T01:00:00Z");
+    signalFindUnique.mockResolvedValue({ ...baseSignal({ rawJson: oldRaw }), id: "existing", updatedAt });
+    const next = baseSignal({ priority: "P0", finalPool: "demo_replication", readingPackStatus: "selected", rawJson: "{\"revision\":2}" });
+    await prismaSignalRepository.upsertSignal(next);
+    expect(signalUpdateMany).toHaveBeenCalledWith({
+      where: { id: "existing", updatedAt, rawJson: oldRaw },
+      data: expect.objectContaining({ priority: "P0", finalPool: "demo_replication", readingPackStatus: "selected", rawJson: next.rawJson })
+    });
+    expect(signalUpsert).not.toHaveBeenCalled();
+  });
+
+  it("preserves a concurrent human draft when the optimistic AI update loses its race", async () => {
+    const oldRaw = JSON.stringify({ priority: "P1", final_pool: "knowledge_gap", reading_pack_status: "candidate" });
+    signalFindUnique.mockResolvedValue({ ...baseSignal({ rawJson: oldRaw }), id: "existing", updatedAt: new Date() });
+    signalUpdateMany.mockResolvedValue({ count: 0 });
+    await prismaSignalRepository.upsertSignal(baseSignal({ priority: "P0", readingPackStatus: "selected", rawJson: "{\"revision\":2}" }));
+    const update = signalUpsert.mock.calls[0][0].update;
+    expect(update).not.toHaveProperty("priority");
+    expect(update).not.toHaveProperty("readingPackStatus");
+    expect(update).not.toHaveProperty("finalPool");
+    expect(update.rawJson).toBe("{\"revision\":2}");
+  });
+
+  it("keeps fields human-owned after an audit even when they equal the old AI values", async () => {
+    const oldRaw = JSON.stringify({ priority: "P1", final_pool: "knowledge_gap", reading_pack_status: "candidate" });
+    signalFindUnique.mockResolvedValue({ ...baseSignal({ rawJson: oldRaw }), id: "existing", updatedAt: new Date() });
+    auditFindFirst.mockResolvedValue({ id: "human-draft" });
+    await prismaSignalRepository.upsertSignal(baseSignal({ priority: "P0", readingPackStatus: "selected", rawJson: "{\"revision\":2}" }));
+    expect(signalUpdateMany).not.toHaveBeenCalled();
+    expect(signalUpsert.mock.calls[0][0].update).not.toHaveProperty("readingPackStatus");
   });
 
   it("seeds human-owned fields on candidate create", async () => {

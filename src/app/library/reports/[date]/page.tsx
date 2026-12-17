@@ -47,7 +47,22 @@ export default async function DailyReportDetailPage({ params }: PageProps) {
   ]);
 
   const hasReport = report?.kind === "daily";
-  const signals = hasReport ? (await prisma.signal.findMany({ where: { stream: "daily", date }, orderBy: { sourceLine: "asc" }, select: { id: true, title: true, originalUrl: true, sourceUrl: true, aihotSummary: true, reason: true, rawJson: true, finalPool: true, suggestedPool: true, humanStatus: true } })).map(({ rawJson, aihotSummary, reason, ...signal }) => ({ ...signal, displaySummary: pickSummary(parseSignalRaw(rawJson), aihotSummary, reason) })) : [];
+  const signals = hasReport ? (await prisma.signal.findMany({
+    where: { stream: "daily", date },
+    orderBy: { sourceLine: "asc" },
+    select: { id: true, title: true, originalUrl: true, sourceUrl: true, aihotSummary: true, reason: true, rawJson: true, finalPool: true, suggestedPool: true, humanStatus: true }
+  })).map(({ rawJson, aihotSummary, reason, ...signal }) => {
+    const raw = parseSignalRaw(rawJson);
+    return {
+      ...signal,
+      displaySummary: pickSummary(raw, aihotSummary, reason),
+      metadataPending: raw.metadataStatus === "pending" || raw.summaryStatus === "pending_metadata",
+      sourceStatus: raw.sourceStatus ?? "unverified",
+      sourceReason: raw.sourceReason,
+      sourceCheckedAt: raw.sourceCheckedAt,
+      historicalLimitation: raw.historicalLimitation
+    };
+  }) : [];
   const tasks = hasReport ? await prisma.task.findMany({ where: { OR: [{ linkedReportId: date }, { linkedSignalId: { in: signals.map((s) => s.id) } }] }, select: { id: true, title: true, status: true } }) : [];
   const read = hasReport && (await readUsageEvents(process.cwd())).some((e) => e.report_date === date && e.action === "read");
   const readingPack = pageData?.view.readingPack ?? [];
@@ -109,7 +124,7 @@ export default async function DailyReportDetailPage({ params }: PageProps) {
       </div>
 
       <Link
-        href={"/dashboard/today" as Route}
+        href={`/dashboard/today?date=${date}` as Route}
         className="text-sm font-medium text-primary hover:underline"
       >
         在 Dashboard/Today 操作 →

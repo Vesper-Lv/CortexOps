@@ -22,7 +22,7 @@ export default async function SystemHealthPage() {
     <RecoveryRefresh />
     <div><p className="text-sm text-muted-foreground">运行监控 · 每 15 秒刷新</p><h1 className="text-3xl font-semibold">System Health</h1><p className="mt-2 text-sm">本轮历史范围：2026-11-30 至 2026-12-13。日常任务优先；来源、日报和导入分别验收。</p></div>
     <div className="grid gap-3 sm:grid-cols-4">{[
-      ["三源完整", `${target.filter((j) => j && SOURCES.every((s) => j.sources[s].status === "ok")).length}/14`],
+      ["可用来源输入", `${target.filter((j) => j && SOURCES.every((s) => j.sources[s].status === "ok")).length}/14`],
       ["日报已生成", `${target.filter((j) => j?.report.status === "published").length}/14`],
       ["Web 已导入", `${target.filter((j) => j?.import.status === "ok").length}/14`],
       ["最近成功日报", latest?.date ?? "尚无已发布任务"]

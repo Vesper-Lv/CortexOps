@@ -105,7 +105,7 @@ export function SignalCard({ signal }: { signal: InboxSignal }) {
         <button
           type="button"
           disabled={pending}
-          onClick={() => run(() => submitDraft(signal.id, { type: "toggle_reading_pack" }))}
+          onClick={() => run(() => submitDraft(signal.id, { type: "set_reading_pack", selected: true }))}
           className="absolute bottom-3 right-3 rounded border border-border bg-surface px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
         >
           加入阅读包

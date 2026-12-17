@@ -1,5 +1,15 @@
 export type SignalRawFields = {
   displaySummary?: string;
+  aiPriority?: string;
+  aiFinalPool?: string;
+  aiReadingPackStatus?: string;
+  metadataStatus?: string;
+  summaryStatus?: string;
+  sourceStatus?: string;
+  sourceReason?: string;
+  sourceCheckedAt?: string;
+  historicalLimitation?: string;
+  exclusionReason?: string;
   readReason?: string;
   focusDirection?: string;
   knownFacts?: string;
@@ -24,7 +34,20 @@ export function parseSignalRaw(rawJson: string): SignalRawFields {
   } catch {
     return {};
   }
+  const verification = obj.original_verification && typeof obj.original_verification === "object"
+    ? obj.original_verification as Record<string, unknown>
+    : {};
   return {
+    aiPriority: str(obj.priority),
+    aiFinalPool: str(obj.final_pool),
+    aiReadingPackStatus: str(obj.reading_pack_status),
+    metadataStatus: str(obj.metadata_status),
+    summaryStatus: str(obj.aihot_summary_status),
+    sourceStatus: str(verification.status) ?? str(obj.url_status),
+    sourceReason: str(verification.reason),
+    sourceCheckedAt: str(verification.checked_at) ?? str(obj.url_checked_at),
+    historicalLimitation: str(verification.historical_limitation),
+    exclusionReason: str(obj.exclusion_reason) ?? str(obj.reason),
     displaySummary: str(obj.display_summary),
     readReason: str(obj.read_reason),
     focusDirection: str(obj.focus_direction),
@@ -40,7 +63,7 @@ export function parseSignalRaw(rawJson: string): SignalRawFields {
 export function pickSummary(
   raw: SignalRawFields,
   aihotSummary: string | null,
-  reason: string | null
+  _reason: string | null
 ): string {
-  return raw.displaySummary ?? aihotSummary ?? reason ?? "";
+  return raw.displaySummary ?? aihotSummary ?? "";
 }
