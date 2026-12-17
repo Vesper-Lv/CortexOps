@@ -52,7 +52,7 @@ async function main() {
   console.log("archive reports:", archiveSummary);
   console.log("focus rules:", focusSummary);
   console.log("recovery:", recovery);
-  if (recovery.errors.length) process.exitCode = 1;
+  if (summary.errors > 0 || recovery.errors.length > 0) process.exitCode = 1;
   await prisma.$disconnect();
 }
 

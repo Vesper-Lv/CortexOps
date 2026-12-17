@@ -52,7 +52,7 @@ export async function POST() {
       dailyReports: reportSummary,
       archiveReports: archiveSummary,
       focusRules: focusSummary
-    });
+    }, { status: summary.errors > 0 || recovery.errors.length > 0 ? 500 : 200 });
   } catch (e) {
     return NextResponse.json(
       { error: e instanceof Error ? e.message : "import failed" },
