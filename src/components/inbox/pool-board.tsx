@@ -28,6 +28,7 @@ import {
 } from "@/shared/poolOptions";
 import { PRIORITY_OPTIONS } from "@/shared/priorityOptions";
 import { canPromoteItem, canWatchCandidate } from "@/shared/signalStatus";
+import { notifyUndoPushed } from "@/shared/undoBus";
 import type { PoolGroup } from "@/shared/inboxTypes";
 
 type PoolBoardProps = {
@@ -152,6 +153,7 @@ function PoolCard({
             <button
               type="button"
               disabled={pending}
+              title="标记为持续追踪（watching）：暂不转任务，留作后续进展观察"
               onClick={() => onWatch(item.id)}
               className="rounded border border-border bg-surface px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
             >
@@ -262,32 +264,37 @@ export function PoolBoard({ groups }: PoolBoardProps) {
   const activeEntry = activeId ? itemMap.get(activeId) : undefined;
 
   const runMove = (candidateId: string, toPool: string) => {
-    startTransition(() => {
-      void moveCandidatePool(candidateId, toPool);
+    startTransition(async () => {
+      const receipt = await moveCandidatePool(candidateId, toPool);
+      notifyUndoPushed(receipt);
     });
   };
 
   const runPriority = (candidateId: string, priority: string) => {
-    startTransition(() => {
-      void updateCandidatePriorityAction(candidateId, priority);
+    startTransition(async () => {
+      const receipt = await updateCandidatePriorityAction(candidateId, priority);
+      notifyUndoPushed(receipt);
     });
   };
 
   const runWatch = (candidateId: string) => {
-    startTransition(() => {
-      void watchCandidateAction(candidateId);
+    startTransition(async () => {
+      const receipt = await watchCandidateAction(candidateId);
+      notifyUndoPushed(receipt);
     });
   };
 
   const runTask = (candidateId: string) => {
-    startTransition(() => {
-      void promoteCandidateToTaskAction(candidateId);
+    startTransition(async () => {
+      const receipt = await promoteCandidateToTaskAction(candidateId);
+      notifyUndoPushed(receipt);
     });
   };
 
   const runDrop = (candidateId: string) => {
-    startTransition(() => {
-      void moveCandidatePool(candidateId, "drop");
+    startTransition(async () => {
+      const receipt = await moveCandidatePool(candidateId, "drop");
+      notifyUndoPushed(receipt);
     });
   };
 

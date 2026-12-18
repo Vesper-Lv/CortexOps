@@ -10,6 +10,7 @@ import {
 import { promoteMemoAction } from "@/server/actions/taskActions";
 import { IconButton } from "@/components/shared/icon-button";
 import { countMemos, filterMemos, type MemoFilter, type MemoItem } from "@/shared/memos";
+import { notifyUndoPushed } from "@/shared/undoBus";
 
 type MemoListProps = {
   memos: MemoItem[];
@@ -44,7 +45,8 @@ function MemoRow({
       return;
     }
     run(async () => {
-      await updateMemoAction(memo.id, trimmed);
+      const receipt = await updateMemoAction(memo.id, trimmed);
+      notifyUndoPushed(receipt);
       setEditing(false);
     });
   };
@@ -55,7 +57,11 @@ function MemoRow({
         type="checkbox"
         checked={memo.status === "done"}
         disabled={pending || editing}
-        onChange={() => run(() => toggleMemoAction(memo.id))}
+        onChange={() =>
+          run(async () => {
+            notifyUndoPushed(await toggleMemoAction(memo.id));
+          })
+        }
         className="mt-1"
       />
       {editing ? (
@@ -100,13 +106,21 @@ function MemoRow({
               kind="promote"
               label="升级为 Task"
               disabled={pending}
-              onClick={() => run(() => promoteMemoAction(memo.id))}
+              onClick={() =>
+                run(async () => {
+                  notifyUndoPushed(await promoteMemoAction(memo.id));
+                })
+              }
             />
             <IconButton
               kind="delete"
               label="删除"
               disabled={pending}
-              onClick={() => run(() => deleteMemoAction(memo.id))}
+              onClick={() =>
+                run(async () => {
+                  notifyUndoPushed(await deleteMemoAction(memo.id));
+                })
+              }
             />
           </div>
         </>
@@ -124,9 +138,16 @@ export function MemoList({ memos }: MemoListProps) {
 
   const run = (fn: () => Promise<void>) => startTransition(() => void fn());
 
+  const handleAddMemo = (formData: FormData) => {
+    startTransition(async () => {
+      const receipt = await addMemoAction(formData);
+      notifyUndoPushed(receipt);
+    });
+  };
+
   return (
     <div className="flex flex-col gap-6">
-      <form action={addMemoAction} className="flex gap-2">
+      <form action={handleAddMemo} className="flex gap-2">
         <input
           name="text"
           type="text"

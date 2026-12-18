@@ -10,6 +10,7 @@ import { ContentTagChips } from "@/components/shared/content-tag-chips";
 import { POOL_OPTIONS } from "@/shared/poolOptions";
 import { PRIORITY_OPTIONS } from "@/shared/priorityOptions";
 import type { InboxSignal } from "@/shared/inboxTypes";
+import { notifyUndoPushed } from "@/shared/undoBus";
 
 const POOL_SELECT_OPTIONS = POOL_OPTIONS.filter((p) => p !== "drop");
 
@@ -22,7 +23,7 @@ export function SignalCard({ signal }: { signal: InboxSignal }) {
   const dropSignal = () =>
     run(async () => {
       await submitDraft(signal.id, { type: "set_pool", pool: "drop" });
-      await finalizeSignalAction(signal.id);
+      notifyUndoPushed(await finalizeSignalAction(signal.id));
     });
 
   return (
@@ -95,7 +96,11 @@ export function SignalCard({ signal }: { signal: InboxSignal }) {
         <button
           type="button"
           disabled={pending}
-          onClick={() => run(() => finalizeSignalAction(signal.id))}
+          onClick={() =>
+            run(async () => {
+              notifyUndoPushed(await finalizeSignalAction(signal.id));
+            })
+          }
           className="rounded bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
         >
           确定

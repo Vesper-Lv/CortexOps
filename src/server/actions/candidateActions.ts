@@ -2,22 +2,35 @@
 
 import { revalidatePath } from "next/cache";
 import {
-  moveCandidatePool as moveCandidatePoolService,
-  updateCandidatePriority as updateCandidatePriorityService,
-  watchCandidate as watchCandidateService
-} from "@/server/services/candidatePools";
+  recordCandidateMoveWithUndo,
+  recordCandidatePriorityWithUndo,
+  recordCandidateWatchWithUndo,
+  type UndoReceipt
+} from "@/server/services/globalUndo";
 
-export async function moveCandidatePool(candidateId: string, toPoolName: string): Promise<void> {
-  await moveCandidatePoolService(candidateId, toPoolName);
+export async function moveCandidatePool(
+  candidateId: string,
+  toPoolName: string
+): Promise<UndoReceipt | null> {
+  const receipt = await recordCandidateMoveWithUndo(candidateId, toPoolName);
   revalidatePath("/inbox/pools");
+  revalidatePath("/dashboard/today");
+  return receipt;
 }
 
-export async function watchCandidateAction(candidateId: string): Promise<void> {
-  await watchCandidateService(candidateId);
+export async function watchCandidateAction(candidateId: string): Promise<UndoReceipt | null> {
+  const receipt = await recordCandidateWatchWithUndo(candidateId);
   revalidatePath("/inbox/pools");
+  revalidatePath("/dashboard/today");
+  return receipt;
 }
 
-export async function updateCandidatePriorityAction(candidateId: string, priority: string): Promise<void> {
-  await updateCandidatePriorityService(candidateId, priority);
+export async function updateCandidatePriorityAction(
+  candidateId: string,
+  priority: string
+): Promise<UndoReceipt | null> {
+  const receipt = await recordCandidatePriorityWithUndo(candidateId, priority);
   revalidatePath("/inbox/pools");
+  revalidatePath("/dashboard/today");
+  return receipt;
 }

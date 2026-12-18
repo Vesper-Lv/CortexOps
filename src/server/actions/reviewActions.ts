@@ -4,12 +4,15 @@ import { revalidatePath } from "next/cache";
 import {
   DailyReadingError,
   draftSignalEdit,
-  finalizeAllPending,
-  finalizeSignal,
   finalizeReviewedSignals,
   setDailyReadingMembership,
   type DraftAction
 } from "@/server/services/review";
+import {
+  recordFinalizeAllPendingWithUndo,
+  recordFinalizeSignalWithUndo,
+  type UndoReceipt
+} from "@/server/services/globalUndo";
 
 function revalidateInboxPaths() {
   revalidatePath("/inbox/today");
@@ -23,14 +26,16 @@ export async function submitDraft(signalId: string, action: DraftAction) {
   revalidatePath("/dashboard/today");
 }
 
-export async function finalizeSignalAction(signalId: string) {
-  await finalizeSignal(signalId);
+export async function finalizeSignalAction(signalId: string): Promise<UndoReceipt | null> {
+  const receipt = await recordFinalizeSignalWithUndo(signalId);
   revalidateInboxPaths();
+  return receipt;
 }
 
-export async function finalizeAllAction(date: string) {
-  await finalizeAllPending(date);
+export async function finalizeAllAction(date: string): Promise<UndoReceipt | null> {
+  const res = await recordFinalizeAllPendingWithUndo(date);
   revalidateInboxPaths();
+  return res.undoId ? { undoId: res.undoId, label: res.label ?? "批量确认", scope: "today" } : null;
 }
 
 export async function setDailyReadingMembershipAction(

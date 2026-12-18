@@ -11,6 +11,7 @@ import { IconButton } from "@/components/shared/icon-button";
 import { PRIORITY_OPTIONS } from "@/shared/priorityOptions";
 import type { TaskItem } from "@/shared/tasks";
 import { TASK_STATUSES } from "@/shared/tasks";
+import { notifyUndoPushed } from "@/shared/undoBus";
 
 type TaskBoardProps = {
   grouped: Record<string, TaskItem[]>;
@@ -195,28 +196,35 @@ export function TaskBoard({ grouped }: TaskBoardProps) {
   const [newDescription, setNewDescription] = useState("");
 
   const runStatus = (taskId: string, status: string) => {
-    startTransition(() => void updateTaskStatusAction(taskId, status));
+    startTransition(async () => {
+      notifyUndoPushed(await updateTaskStatusAction(taskId, status));
+    });
   };
 
   const runUpdate = (
     taskId: string,
     input: { title: string; description: string | null; priority: string | null }
   ) => {
-    startTransition(() => void updateTaskAction(taskId, input));
+    startTransition(async () => {
+      notifyUndoPushed(await updateTaskAction(taskId, input));
+    });
   };
 
   const runArtifact = (taskId: string) => {
-    startTransition(() => void promoteTaskToArtifactAction(taskId));
+    startTransition(async () => {
+      notifyUndoPushed(await promoteTaskToArtifactAction(taskId));
+    });
   };
 
   const submitCreate = () => {
     const title = newTitle.trim();
     if (!title) return;
     startTransition(async () => {
-      await createManualTaskAction({
+      const receipt = await createManualTaskAction({
         title,
         description: newDescription.trim() || null
       });
+      notifyUndoPushed(receipt);
       setNewTitle("");
       setNewDescription("");
       setCreating(false);

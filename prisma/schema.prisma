@@ -254,3 +254,15 @@ model PreferenceWeight {
   @@unique([dimension, key])
   @@index([dimension])
 }
+
+model UndoEntry {
+  id          String    @id @default(cuid())
+  scope       String
+  actionType  String
+  label       String
+  payloadJson String
+  undoneAt    DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([undoneAt, createdAt])
+}

@@ -1,4 +1,5 @@
 import { GlobalSearchModal } from "@/components/layout/global-search-modal";
+import { GlobalUndoProvider } from "@/components/layout/global-undo-provider";
 import { SectionNav } from "@/components/layout/section-nav";
 import { TopNav } from "@/components/layout/top-nav";
 
@@ -32,6 +33,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <SectionNav />
         <main className="min-w-0 flex-1 pl-6">{children}</main>
       </div>
+      <GlobalUndoProvider />
     </div>
   );
 }

@@ -12,6 +12,7 @@ import {
   type FocusRuleActionResult
 } from "@/server/actions/focusRuleActions";
 import { buildImpactPreview, type FocusRuleItem } from "@/shared/focusRules";
+import { notifyUndoPushed } from "@/shared/undoBus";
 
 type DraftForm = {
   focusId: string;
@@ -85,6 +86,7 @@ export function FocusRuleList({ rules }: { rules: FocusRuleItem[] }) {
       void fn().then((res) => {
         if (res.ok) {
           setStatusMessage(res.message);
+          notifyUndoPushed(res.undo);
         } else {
           setErrorMessage(res.message);
         }

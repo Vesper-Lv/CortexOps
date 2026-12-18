@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { ExternalLink, Headphones } from "lucide-react";
 import type { PodcastEpisode } from "@/server/services/podcasts";
 import { createPodcastMemoAction } from "@/server/actions/memoActions";
+import { notifyUndoPushed } from "@/shared/undoBus";
 
 export function PodcastFeed({ episodes }: { episodes: PodcastEpisode[] }) {
   const [selectedShow, setSelectedShow] = useState<string>("all");
@@ -27,7 +28,8 @@ export function PodcastFeed({ episodes }: { episodes: PodcastEpisode[] }) {
     setBusyId(ep.id);
     try {
       const text = `[Podcast · ${ep.podcastName} → ${poolLabel}] ${ep.title}\n${ep.summaryZh.slice(0, 260)}`;
-      await createPodcastMemoAction({ text, linkedUrl: ep.podwiseUrl || undefined });
+      const receipt = await createPodcastMemoAction({ text, linkedUrl: ep.podwiseUrl || undefined });
+      notifyUndoPushed(receipt);
       setSavedIds((prev) => ({ ...prev, [ep.id]: poolLabel }));
     } finally {
       setBusyId(null);

@@ -2,68 +2,76 @@
 
 import { revalidatePath } from "next/cache";
 import {
-  activateFocusRule,
-  archiveFocusRule,
-  extendFocusRule,
   exportFocusPolicyMarkdown,
-  pauseFocusRule,
   reloadFocusPolicyFromDisk,
-  saveFocusRule,
-  syncFocusPolicyToDisk,
   type SaveFocusRuleInput
 } from "@/server/services/focusRules";
+import {
+  recordFocusRuleCreateOrUpdateWithUndo,
+  recordFocusRuleStatusWithUndo,
+  type UndoReceipt
+} from "@/server/services/globalUndo";
 
 export type FocusRuleActionResult = {
   ok: boolean;
   message: string;
+  undo?: UndoReceipt | null;
 };
 
-async function syncAndRevalidate(actionLabel: string): Promise<FocusRuleActionResult> {
-  try {
-    const sync = await syncFocusPolicyToDisk();
-    revalidatePath("/settings/focus-rules");
-    return {
-      ok: true,
-      message: `${actionLabel}，并已同步写回 docs/focus-policy.md（更新 ${sync.updated} / 新增 ${sync.appended}）。`
-    };
-  } catch (error) {
-    revalidatePath("/settings/focus-rules");
-    return {
-      ok: true,
-      message: `${actionLabel}（数据库已保存，但回写文件失败：${error instanceof Error ? error.message : "unknown"}）`
-    };
-  }
-}
-
 export async function pauseFocusRuleAction(focusId: string): Promise<FocusRuleActionResult> {
-  await pauseFocusRule(focusId);
-  return syncAndRevalidate("规则已暂停");
+  const undo = await recordFocusRuleStatusWithUndo(focusId, "pause");
+  revalidatePath("/settings/focus-rules");
+  return {
+    ok: true,
+    message: "规则已暂停，并已同步写回 docs/focus-policy.md（可按 ⌘Z 撤回）。",
+    undo
+  };
 }
 
 export async function activateFocusRuleAction(focusId: string): Promise<FocusRuleActionResult> {
-  await activateFocusRule(focusId);
-  return syncAndRevalidate("规则已激活");
+  const undo = await recordFocusRuleStatusWithUndo(focusId, "activate");
+  revalidatePath("/settings/focus-rules");
+  return {
+    ok: true,
+    message: "规则已激活，并已同步写回 docs/focus-policy.md（可按 ⌘Z 撤回）。",
+    undo
+  };
 }
 
 export async function archiveFocusRuleAction(focusId: string): Promise<FocusRuleActionResult> {
-  await archiveFocusRule(focusId);
-  return syncAndRevalidate("规则已归档");
+  const undo = await recordFocusRuleStatusWithUndo(focusId, "archive");
+  revalidatePath("/settings/focus-rules");
+  return {
+    ok: true,
+    message: "规则已归档，并已同步写回 docs/focus-policy.md（可按 ⌘Z 撤回）。",
+    undo
+  };
 }
 
 export async function extendFocusRuleAction(
   focusId: string,
   newEndDate: string
 ): Promise<FocusRuleActionResult> {
-  await extendFocusRule(focusId, newEndDate);
-  return syncAndRevalidate(`过期日期已更新为 ${newEndDate}`);
+  const undo = await recordFocusRuleStatusWithUndo(focusId, "extend", newEndDate);
+  revalidatePath("/settings/focus-rules");
+  return {
+    ok: true,
+    message: `过期日期已更新为 ${newEndDate}，并已同步写回 docs/focus-policy.md（可按 ⌘Z 撤回）。`,
+    undo
+  };
 }
 
 export async function saveFocusRuleAction(
   input: SaveFocusRuleInput
 ): Promise<FocusRuleActionResult> {
   try {
-    await saveFocusRule(input);
-    return syncAndRevalidate(`已保存规则「${input.name}」`);
+    const undo = await recordFocusRuleCreateOrUpdateWithUndo(input);
+    revalidatePath("/settings/focus-rules");
+    return {
+      ok: true,
+      message: `已保存规则「${input.name}」，并已同步写回 docs/focus-policy.md（可按 ⌘Z 撤回）。`,
+      undo
+    };
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : "保存失败" };
   }

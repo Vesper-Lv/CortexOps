@@ -15,6 +15,7 @@ import {
 } from "@/shared/poolOptions";
 import { PRIORITY_OPTIONS } from "@/shared/priorityOptions";
 import { canPromoteItem, canWatchCandidate } from "@/shared/signalStatus";
+import { notifyUndoPushed } from "@/shared/undoBus";
 import type { PoolGroup } from "@/shared/inboxTypes";
 
 type PoolListViewProps = {
@@ -75,7 +76,9 @@ export function PoolListView({ groups }: PoolListViewProps) {
                     onChange={(e) => {
                       const priority = e.target.value;
                       if (priority && priority !== item.priority) {
-                        startTransition(() => void updateCandidatePriorityAction(item.id, priority));
+                        startTransition(async () => {
+                          notifyUndoPushed(await updateCandidatePriorityAction(item.id, priority));
+                        });
                       }
                     }}
                     className="rounded border border-border bg-surface px-2 py-1 text-xs"
@@ -98,7 +101,9 @@ export function PoolListView({ groups }: PoolListViewProps) {
                     onChange={(e) => {
                       const toPool = e.target.value as PoolOption;
                       if (toPool && toPool !== item.poolOption) {
-                        startTransition(() => void moveCandidatePool(item.id, toPool));
+                        startTransition(async () => {
+                          notifyUndoPushed(await moveCandidatePool(item.id, toPool));
+                        });
                       }
                     }}
                     className="rounded border border-border bg-surface px-2 py-1 text-xs"
@@ -138,7 +143,12 @@ export function PoolListView({ groups }: PoolListViewProps) {
                       <button
                         type="button"
                         disabled={pending}
-                        onClick={() => startTransition(() => void watchCandidateAction(item.id))}
+                        title="标记为持续追踪（watching）：暂不转任务，留作后续进展观察"
+                        onClick={() =>
+                          startTransition(async () => {
+                            notifyUndoPushed(await watchCandidateAction(item.id));
+                          })
+                        }
                         className="rounded border border-border px-2 py-0.5 text-xs hover:bg-muted disabled:opacity-50"
                       >
                         关注
@@ -149,7 +159,9 @@ export function PoolListView({ groups }: PoolListViewProps) {
                         type="button"
                         disabled={pending}
                         onClick={() =>
-                          startTransition(() => void promoteCandidateToTaskAction(item.id))
+                          startTransition(async () => {
+                            notifyUndoPushed(await promoteCandidateToTaskAction(item.id));
+                          })
                         }
                         className="rounded border border-border px-2 py-0.5 text-xs hover:bg-muted disabled:opacity-50"
                       >
@@ -161,7 +173,9 @@ export function PoolListView({ groups }: PoolListViewProps) {
                       label="移入 drop（软删除）"
                       disabled={pending}
                       onClick={() =>
-                        startTransition(() => void moveCandidatePool(item.id, "drop"))
+                        startTransition(async () => {
+                          notifyUndoPushed(await moveCandidatePool(item.id, "drop"));
+                        })
                       }
                     />
                   </div>

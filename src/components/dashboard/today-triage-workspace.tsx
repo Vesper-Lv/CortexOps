@@ -1,22 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Check, ExternalLink, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Check, ExternalLink, ThumbsDown, ThumbsUp } from "lucide-react";
 import { ContentTagChips } from "@/components/shared/content-tag-chips";
 import {
   finalizeAllTodayAction,
-  quickTriageAction,
-  undoTriageAction
+  quickTriageAction
 } from "@/server/actions/triageActions";
 import type { NegativeReason } from "@/server/services/behaviorEvent";
 import type { SignalView, SourceBucket } from "@/server/services/dailyView";
 import { useShortcuts } from "@/shared/shortcuts";
-
-type UndoToastState = {
-  eventId: string;
-  message: string;
-};
+import { notifyUndoPushed } from "@/shared/undoBus";
 
 const SOURCE_FILTERS: Array<{ key: "all" | SourceBucket; label: string }> = [
   { key: "all", label: "全部" },
@@ -65,12 +60,9 @@ export function TodayTriageWorkspace({
   const [readIds, setReadIds] = useState<Set<string>>(() => new Set());
   const [openDislikeId, setOpenDislikeId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [toast, setToast] = useState<UndoToastState | null>(null);
   const [error, setError] = useState("");
   const [confirmBatchStep, setConfirmBatchStep] = useState(false);
   const [mutedSearch, setMutedSearch] = useState("");
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastEventIdRef = useRef<string | null>(null);
 
   const visibleShortlist = useMemo(() => {
     if (sourceFilter === "all") return shortlist;
@@ -97,21 +89,6 @@ export function TodayTriageWorkspace({
     );
   }, [muted, mutedSearch, sourceFilter]);
 
-  const showUndoToast = useCallback((eventId: string, message: string) => {
-    lastEventIdRef.current = eventId;
-    setToast({ eventId, message });
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => {
-      setToast((curr) => (curr?.eventId === eventId ? null : curr));
-    }, 5000);
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    };
-  }, []);
-
   const clampedActiveIndex =
     visibleShortlist.length > 0 ? Math.min(activeIndex, visibleShortlist.length - 1) : 0;
 
@@ -135,13 +112,13 @@ export function TodayTriageWorkspace({
           setError(res.message);
           return;
         }
-        showUndoToast(res.eventId, res.label);
+        notifyUndoPushed({ undoId: res.undoId, label: res.label, scope: "today" });
         startTransition(() => router.refresh());
       } finally {
         setBusyId(null);
       }
     },
-    [router, showUndoToast]
+    [router]
   );
 
   const handleLike = useCallback(
@@ -155,13 +132,13 @@ export function TodayTriageWorkspace({
           setError(res.message);
           return;
         }
-        showUndoToast(res.eventId, res.label);
+        notifyUndoPushed({ undoId: res.undoId, label: res.label, scope: "today" });
         startTransition(() => router.refresh());
       } finally {
         setBusyId(null);
       }
     },
-    [router, showUndoToast]
+    [router]
   );
 
   const handleDislike = useCallback(
@@ -179,30 +156,13 @@ export function TodayTriageWorkspace({
           setError(res.message);
           return;
         }
-        showUndoToast(res.eventId, res.label);
+        notifyUndoPushed({ undoId: res.undoId, label: res.label, scope: "today" });
         startTransition(() => router.refresh());
       } finally {
         setBusyId(null);
       }
     },
-    [router, showUndoToast]
-  );
-
-  const handleUndo = useCallback(
-    async (explicitEventId?: string) => {
-      const targetId = explicitEventId ?? toast?.eventId ?? lastEventIdRef.current;
-      if (!targetId) return;
-      setError("");
-      const res = await undoTriageAction(targetId);
-      if (!res.ok) {
-        setError(res.message);
-        return;
-      }
-      if (lastEventIdRef.current === targetId) lastEventIdRef.current = null;
-      setToast(null);
-      startTransition(() => router.refresh());
-    },
-    [router, toast?.eventId]
+    [router]
   );
 
   const handleBatchConfirm = useCallback(async () => {
@@ -215,23 +175,16 @@ export function TodayTriageWorkspace({
         setError(res.message);
         return;
       }
+      notifyUndoPushed(res.undo);
       startTransition(() => router.refresh());
     } finally {
       setBusyId(null);
     }
   }, [date, router]);
 
-  // Two-hand zero-memorization keyboard shortcuts
+  // Two-hand zero-memorization keyboard shortcuts (Cmd+Z handled globally by GlobalUndoProvider)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z" && !event.shiftKey) {
-        if (isEditableTarget(event.target)) return;
-        if (toast?.eventId || lastEventIdRef.current) {
-          event.preventDefault();
-          void handleUndo();
-        }
-        return;
-      }
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (isEditableTarget(event.target)) return;
       if (visibleShortlist.length === 0) return;
@@ -273,7 +226,7 @@ export function TodayTriageWorkspace({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [clampedActiveIndex, handleAssignPool, handleLike, handleUndo, markRead, shortcuts, toast?.eventId, visibleShortlist]);
+  }, [clampedActiveIndex, handleAssignPool, handleLike, markRead, shortcuts, visibleShortlist]);
 
   return (
     <section className="flex flex-col gap-5">
@@ -579,24 +532,6 @@ export function TodayTriageWorkspace({
           </ul>
         </div>
       </details>
-
-      {/* 5-second Undo Toast */}
-      {toast && (
-        <div
-          role="status"
-          className="fixed bottom-6 right-6 z-40 flex items-center gap-3 rounded-lg border border-border bg-foreground px-4 py-2.5 text-sm text-background shadow-xl"
-        >
-          <span>{toast.message}</span>
-          <button
-            type="button"
-            onClick={() => void handleUndo(toast.eventId)}
-            className="inline-flex items-center gap-1 rounded bg-background/15 px-2.5 py-1 text-xs font-semibold text-background transition hover:bg-background/25"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            撤回 (⌘Z)
-          </button>
-        </div>
-      )}
     </section>
   );
 }

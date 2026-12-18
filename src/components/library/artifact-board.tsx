@@ -4,6 +4,7 @@ import { useTransition } from "react";
 import { updateArtifactStatusAction } from "@/server/actions/artifactActions";
 import type { ArtifactItem } from "@/shared/artifacts";
 import { ARTIFACT_STATUSES } from "@/shared/artifacts";
+import { notifyUndoPushed } from "@/shared/undoBus";
 
 export function ArtifactBoard({
   grouped,
@@ -63,9 +64,12 @@ export function ArtifactBoard({
                       <select
                         disabled={pending}
                         value={a.status}
-                        onChange={(e) =>
-                          startTransition(() => void updateArtifactStatusAction(a.id, e.target.value))
-                        }
+                        onChange={(e) => {
+                          const nextStatus = e.target.value;
+                          startTransition(async () => {
+                            notifyUndoPushed(await updateArtifactStatusAction(a.id, nextStatus));
+                          });
+                        }}
                         className="mt-2 w-full rounded border border-border px-1 py-0.5"
                       >
                         {ARTIFACT_STATUSES.map((s) => (
