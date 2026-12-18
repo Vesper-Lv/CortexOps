@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Check, ExternalLink, Keyboard, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Check, ExternalLink, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react";
 import { ContentTagChips } from "@/components/shared/content-tag-chips";
 import {
   finalizeAllTodayAction,
@@ -11,6 +11,7 @@ import {
 } from "@/server/actions/triageActions";
 import type { NegativeReason } from "@/server/services/behaviorEvent";
 import type { SignalView, SourceBucket } from "@/server/services/dailyView";
+import { useShortcuts } from "@/shared/shortcuts";
 
 type UndoToastState = {
   eventId: string;
@@ -57,6 +58,7 @@ export function TodayTriageWorkspace({
   muted: SignalView[];
 }) {
   const router = useRouter();
+  const shortcuts = useShortcuts();
   const [refreshing, startTransition] = useTransition();
   const [sourceFilter, setSourceFilter] = useState<"all" | SourceBucket>("all");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -235,33 +237,33 @@ export function TodayTriageWorkspace({
       if (visibleShortlist.length === 0) return;
 
       const current = visibleShortlist[clampedActiveIndex];
-      const key = event.key.toLowerCase();
+      const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
 
-      if (event.key === "ArrowDown") {
+      if (key === shortcuts.nextCard) {
         event.preventDefault();
         setOpenDislikeId(null);
         setActiveIndex((idx) => Math.min(visibleShortlist.length - 1, idx + 1));
-      } else if (event.key === "ArrowUp") {
+      } else if (key === shortcuts.prevCard) {
         event.preventDefault();
         setOpenDislikeId(null);
         setActiveIndex((idx) => Math.max(0, idx - 1));
-      } else if (event.key === "Enter" && current?.url) {
+      } else if (key === shortcuts.openLink && current?.url) {
         event.preventDefault();
         markRead(current.id);
         window.open(current.url, "_blank", "noopener,noreferrer");
-      } else if (key === "1" && current?.id) {
+      } else if (key === shortcuts.assignProduct && current?.id) {
         event.preventDefault();
         void handleAssignPool(current.id, "product");
-      } else if (key === "2" && current?.id) {
+      } else if (key === shortcuts.assignEngineering && current?.id) {
         event.preventDefault();
         void handleAssignPool(current.id, "engineering");
-      } else if (key === "3" && current?.id) {
+      } else if (key === shortcuts.assignPaper && current?.id) {
         event.preventDefault();
         void handleAssignPool(current.id, "paper");
-      } else if (key === "s" && current?.id) {
+      } else if (key === shortcuts.like && current?.id) {
         event.preventDefault();
         void handleLike(current.id);
-      } else if (key === "x" && current?.id) {
+      } else if (key === shortcuts.dislike && current?.id) {
         event.preventDefault();
         setOpenDislikeId((prev) => (prev === current.id ? null : current.id!));
       } else if (event.key === "Escape") {
@@ -271,7 +273,7 @@ export function TodayTriageWorkspace({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [clampedActiveIndex, handleAssignPool, handleLike, handleUndo, markRead, toast?.eventId, visibleShortlist]);
+  }, [clampedActiveIndex, handleAssignPool, handleLike, handleUndo, markRead, shortcuts, toast?.eventId, visibleShortlist]);
 
   return (
     <section className="flex flex-col gap-5">
@@ -315,56 +317,41 @@ export function TodayTriageWorkspace({
           />
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <Keyboard className="h-3.5 w-3.5" />
-            右手 <kbd className="rounded bg-muted px-1">↑</kbd>
-            <kbd className="rounded bg-muted px-1">↓</kbd> 切卡 ·{" "}
-            <kbd className="rounded bg-muted px-1">Enter</kbd> 打开 ｜ 左手{" "}
-            <kbd className="rounded bg-muted px-1">1</kbd>产品{" "}
-            <kbd className="rounded bg-muted px-1">2</kbd>工程{" "}
-            <kbd className="rounded bg-muted px-1">3</kbd>论文 ·{" "}
-            <kbd className="rounded bg-muted px-1">S</kbd>赞 ·{" "}
-            <kbd className="rounded bg-muted px-1">X</kbd>跳过 ·{" "}
-            <kbd className="rounded bg-muted px-1">⌘Z</kbd>撤回
-          </span>
-
-          {pendingShortlistCount > 0 && (
-            <div className="flex items-center gap-2">
-              {!confirmBatchStep ? (
+        {pendingShortlistCount > 0 && (
+          <div className="flex items-center justify-end gap-2">
+            {!confirmBatchStep ? (
+              <button
+                type="button"
+                disabled={busyId !== null || refreshing}
+                onClick={() => setConfirmBatchStep(true)}
+                className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground transition hover:bg-muted disabled:opacity-50"
+              >
+                全部确定（待确认 {pendingShortlistCount} 条）
+              </button>
+            ) : (
+              <div className="flex items-center gap-1.5 rounded-md border border-primary/40 bg-primary/5 px-2.5 py-1">
+                <span className="text-xs text-foreground">
+                  确认按当前建议批量提交 {pendingShortlistCount} 条？
+                </span>
                 <button
                   type="button"
-                  disabled={busyId !== null || refreshing}
-                  onClick={() => setConfirmBatchStep(true)}
-                  className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground transition hover:bg-muted disabled:opacity-50"
+                  disabled={busyId !== null}
+                  onClick={() => void handleBatchConfirm()}
+                  className="rounded bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground"
                 >
-                  全部确定（待确认 {pendingShortlistCount} 条）
+                  确认提交
                 </button>
-              ) : (
-                <div className="flex items-center gap-1.5 rounded-md border border-primary/40 bg-primary/5 px-2.5 py-1">
-                  <span className="text-xs text-foreground">
-                    确认按当前建议批量提交 {pendingShortlistCount} 条？
-                  </span>
-                  <button
-                    type="button"
-                    disabled={busyId !== null}
-                    onClick={() => void handleBatchConfirm()}
-                    className="rounded bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground"
-                  >
-                    确认提交
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmBatchStep(false)}
-                    className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground"
-                  >
-                    取消
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+                <button
+                  type="button"
+                  onClick={() => setConfirmBatchStep(false)}
+                  className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  取消
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {error && (
@@ -454,7 +441,7 @@ export function TodayTriageWorkspace({
 
                 {item.id && (
                   <div className="mt-3 flex flex-wrap items-center gap-2">
-                    {(["product", "engineering", "paper"] as const).map((pool, pIdx) => {
+                    {(["product", "engineering", "paper"] as const).map((pool) => {
                       const selected = item.pool === pool && isDone;
                       return (
                         <button
@@ -471,7 +458,6 @@ export function TodayTriageWorkspace({
                               : "border-border bg-background text-foreground hover:border-primary/50 hover:bg-primary/5"
                           }`}
                         >
-                          <span className="opacity-60">{pIdx + 1}</span>
                           <span>入{pool === "product" ? "产品" : pool === "engineering" ? "工程" : "论文"}</span>
                         </button>
                       );
@@ -488,7 +474,6 @@ export function TodayTriageWorkspace({
                     >
                       <ThumbsUp className="h-3 w-3" />
                       <span>赞</span>
-                      <span className="opacity-50">S</span>
                     </button>
 
                     <div className="relative">
@@ -503,7 +488,6 @@ export function TodayTriageWorkspace({
                       >
                         <ThumbsDown className="h-3 w-3" />
                         <span>踩·跳过</span>
-                        <span className="opacity-50">X</span>
                       </button>
 
                       {openDislikeId === item.id && (

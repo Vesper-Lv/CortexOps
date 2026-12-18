@@ -1,21 +1,50 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Search, X } from "lucide-react";
 import type { GlobalSearchResult } from "@/server/services/globalSearch";
 
-const KIND_LABELS: Record<GlobalSearchResult["kind"], string> = {
-  daily_report: "日报",
-  archive_report: "周/月报",
-  signal: "信号",
-  podcast: "播客",
-  raw_backup: "历史 Raw"
-};
+type ResultFilter = "all" | "signal" | "podcast" | "archive_report";
+
+const FILTER_TABS: Array<{ key: ResultFilter; label: string }> = [
+  { key: "all", label: "全部" },
+  { key: "signal", label: "信号" },
+  { key: "podcast", label: "播客" },
+  { key: "archive_report", label: "周·月报" }
+];
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function HighlightText({ text, query }: { text: string; query: string }) {
+  const trimmed = query.trim();
+  if (!trimmed || !text) return <>{text}</>;
+  const regex = new RegExp(`(${escapeRegExp(trimmed)})`, "gi");
+  const parts = text.split(regex);
+  return (
+    <>
+      {parts.map((part, idx) =>
+        part.toLowerCase() === trimmed.toLowerCase() ? (
+          <mark
+            key={idx}
+            className="rounded bg-amber-200/80 px-0.5 font-medium text-foreground"
+          >
+            {part}
+          </mark>
+        ) : (
+          <span key={idx}>{part}</span>
+        )
+      )}
+    </>
+  );
+}
 
 export function GlobalSearchModal() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<ResultFilter>("all");
   const [includeRawBackups, setIncludeRawBackups] = useState(false);
   const [results, setResults] = useState<GlobalSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -79,6 +108,14 @@ export function GlobalSearchModal() {
     };
   }, [open, query, includeRawBackups]);
 
+  const filteredResults = useMemo(() => {
+    if (filter === "all") return results;
+    if (filter === "signal") {
+      return results.filter((r) => r.kind === "signal" || r.kind === "raw_backup");
+    }
+    return results.filter((r) => r.kind === filter);
+  }, [filter, results]);
+
   return (
     <>
       <button
@@ -104,17 +141,17 @@ export function GlobalSearchModal() {
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-              <Search className="h-4 w-4 text-muted-foreground" />
+              <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
               <input
                 ref={inputRef}
-                type="search"
+                type="text"
                 value={query}
                 onChange={(event) => {
                   const next = event.target.value;
                   setQuery(next);
                   if (!next.trim()) setResults([]);
                 }}
-                placeholder="搜索全部日/周/月报、入选与静音信号、播客摘要、标签…"
+                placeholder="搜索信号、播客精华、周/月报或标签…"
                 className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
               />
               <button
@@ -127,30 +164,45 @@ export function GlobalSearchModal() {
               </button>
             </div>
 
-            <div className="flex items-center justify-between border-b border-border bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
-              <label className="flex cursor-pointer items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {FILTER_TABS.map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setFilter(t.key)}
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition ${
+                      filter === t.key
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-background text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+              <label className="flex cursor-pointer items-center gap-1.5">
                 <input
                   type="checkbox"
                   checked={includeRawBackups}
                   onChange={(event) => setIncludeRawBackups(event.target.checked)}
                 />
-                <span>含历史 `backups/raw-*` 只读穿透检索（不写入数据库）</span>
+                <span>含原文正文与 `backups/raw-*` 穿透检索</span>
               </label>
-              <span>{loading ? "检索中…" : results.length > 0 ? `${results.length} 条匹配` : ""}</span>
             </div>
 
             <div className="max-h-[60vh] overflow-y-auto p-2">
               {!query.trim() ? (
                 <p className="px-3 py-8 text-center text-sm text-muted-foreground">
-                  输入关键词或点击信号上的标签即可跨日报、静音层与播客全文检索。
+                  输入关键词或点击信号上的标签即可跨信号、静音层、播客与周/月报检索。
                 </p>
-              ) : results.length === 0 && !loading ? (
+              ) : filteredResults.length === 0 && !loading ? (
                 <p className="px-3 py-8 text-center text-sm text-muted-foreground">
                   未找到包含「{query}」的记录。
                 </p>
               ) : (
                 <ul className="flex flex-col gap-1">
-                  {results.map((item) => (
+                  {filteredResults.map((item) => (
                     <li key={item.id}>
                       <button
                         type="button"
@@ -160,16 +212,25 @@ export function GlobalSearchModal() {
                         }}
                         className="w-full rounded-lg px-3 py-2.5 text-left transition hover:bg-muted"
                       >
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                          <span className="rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary">
-                            {KIND_LABELS[item.kind]}
-                          </span>
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                          {item.badges.map((badge) => (
+                            <span
+                              key={badge}
+                              className="rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary"
+                            >
+                              {badge}
+                            </span>
+                          ))}
                           {item.date && <span>{item.date}</span>}
                           {item.meta && <span>· {item.meta}</span>}
                         </div>
-                        <p className="mt-1 text-sm font-medium text-foreground">{item.title}</p>
+                        <p className="mt-1 text-sm font-medium text-foreground">
+                          <HighlightText text={item.title} query={query} />
+                        </p>
                         {item.snippet && (
-                          <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{item.snippet}</p>
+                          <p className="mt-0.5 line-clamp-2 text-xs leading-5 text-muted-foreground">
+                            <HighlightText text={item.snippet} query={query} />
+                          </p>
                         )}
                       </button>
                     </li>

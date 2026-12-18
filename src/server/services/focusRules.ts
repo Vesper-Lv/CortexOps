@@ -1,4 +1,9 @@
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { prisma } from "@/server/db";
+import { exportFocusPolicyToMarkdown } from "@/server/exporters/focusPolicyExporter";
+import { resolveCortexDataRoot } from "@/server/services/globalSearch";
 import {
   extractFocusRulesFromMarkdown,
   serializeFocusRuleToYaml,
@@ -217,4 +222,104 @@ Generated from workbench FocusRule table. Edit in UI or sync back to docs/focus-
     .join("\n\n");
 
   return header + body;
+}
+
+export type SaveFocusRuleInput = {
+  focusId: string;
+  name: string;
+  description: string;
+  status: string;
+  priorityBoost: string;
+  sourceTypes: string[];
+  contentTags: string[];
+  candidatePoolBoost: string[];
+  appliesTo: string[];
+  startDate: string;
+  endDate: string | null;
+  reviewCadence?: string | null;
+  notes?: string | null;
+};
+
+export async function saveFocusRule(input: SaveFocusRuleInput): Promise<void> {
+  const focusId = input.focusId.trim();
+  if (!focusId) throw new Error("focus_id 不能为空");
+  if (!input.name.trim()) throw new Error("规则名称不能为空");
+  assertValidFocusRuleStatus(input.status);
+  assertValidIsoDate(input.startDate);
+  if (input.endDate) assertValidIsoDate(input.endDate);
+
+  const existing = await prisma.focusRule.findUnique({ where: { focusId } });
+  const data = {
+    focusId,
+    name: input.name.trim(),
+    description: input.description.trim(),
+    status: input.status,
+    priorityBoost: input.priorityBoost || "medium",
+    sourceTypesJson: JSON.stringify(input.sourceTypes.map((s) => s.trim()).filter(Boolean)),
+    contentTagsJson: JSON.stringify(input.contentTags.map((s) => s.trim()).filter(Boolean)),
+    candidatePoolBoostJson: JSON.stringify(input.candidatePoolBoost.map((s) => s.trim()).filter(Boolean)),
+    appliesToJson: JSON.stringify(input.appliesTo.map((s) => s.trim()).filter(Boolean)),
+    startDate: input.startDate,
+    endDate: input.endDate || null,
+    reviewCadence: input.reviewCadence?.trim() || null,
+    notes: input.notes?.trim() || null
+  };
+
+  const saved = await prisma.focusRule.upsert({
+    where: { focusId },
+    create: data,
+    update: data
+  });
+
+  await prisma.auditLog.create({
+    data: {
+      entityType: "focus_rule",
+      entityId: saved.id,
+      action: existing ? "edit" : "create",
+      fromValue: existing ? JSON.stringify({ name: existing.name, status: existing.status, endDate: existing.endDate }) : null,
+      toValue: JSON.stringify({ name: saved.name, status: saved.status, endDate: saved.endDate })
+    }
+  });
+}
+
+async function atomicWriteText(filePath: string, content: string): Promise<void> {
+  await mkdir(path.dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.${randomUUID().slice(0, 8)}.tmp`;
+  await writeFile(tmp, content, "utf8");
+  await rename(tmp, filePath);
+}
+
+export async function syncFocusPolicyToDisk(
+  dataRoot?: string
+): Promise<{ path: string; updated: number; appended: number }> {
+  const root = dataRoot ?? (await resolveCortexDataRoot());
+  const filePath = path.join(root, "docs/focus-policy.md");
+  let existing = "";
+  try {
+    existing = await readFile(filePath, "utf8");
+  } catch {
+    existing = "# CortexOps Focus Policy\n\n";
+  }
+
+  const res = await exportFocusPolicyToMarkdown(existing, {
+    dryRun: false,
+    writeFile: (content) => atomicWriteText(filePath, content)
+  });
+
+  return { path: filePath, updated: res.updated, appended: res.appended };
+}
+
+export async function reloadFocusPolicyFromDisk(
+  dataRoot?: string
+): Promise<{ path: string; imported: number; skipped: number }> {
+  const root = dataRoot ?? (await resolveCortexDataRoot());
+  const filePath = path.join(root, "docs/focus-policy.md");
+  let markdown = "";
+  try {
+    markdown = await readFile(filePath, "utf8");
+  } catch {
+    return { path: filePath, imported: 0, skipped: 0 };
+  }
+  const result = await importFocusPolicyFromMarkdown(markdown);
+  return { path: filePath, ...result };
 }

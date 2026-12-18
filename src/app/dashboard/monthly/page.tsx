@@ -1,5 +1,5 @@
-import Link from "next/link";
 import { CalendarDays } from "lucide-react";
+import { PeriodListPicker, type PeriodOption } from "@/components/dashboard/date-picker-nav";
 import { MonthlyReportView } from "@/components/dashboard/monthly-report-view";
 import { PeriodTrackingPanel } from "@/components/dashboard/period-tracking-panel";
 import { WorkbenchPage } from "@/components/layout/workbench-page";
@@ -9,16 +9,30 @@ import {
   getPeriodTracking,
   monthWindowContaining
 } from "@/server/services/periodTracking";
-import { getLatestArchiveReport } from "@/server/services/reports";
+import {
+  getArchiveReportDetail,
+  getLatestArchiveReport,
+  listArchiveReports
+} from "@/server/services/reports";
 import { displayMonthlyTitle, formatPeriodRange } from "@/shared/reportDisplay";
 
 export const dynamic = "force-dynamic";
 
-export default async function MonthlyPage() {
-  const [report, latestDaily] = await Promise.all([
-    getLatestArchiveReport("monthly"),
+export default async function MonthlyPage({
+  searchParams
+}: {
+  searchParams: Promise<{ id?: string }>;
+}) {
+  const { id: requestedId } = await searchParams;
+  const [selectedOrLatest, allMonthly, latestDaily] = await Promise.all([
+    requestedId ? getArchiveReportDetail(requestedId) : getLatestArchiveReport("monthly"),
+    listArchiveReports("monthly"),
     getLatestDailyDate()
   ]);
+  const report =
+    selectedOrLatest && selectedOrLatest.kind === "archive" && selectedOrLatest.reportType === "monthly"
+      ? selectedOrLatest
+      : await getLatestArchiveReport("monthly");
 
   const window =
     report?.kind === "archive" && report.periodStart && report.periodEnd
@@ -44,7 +58,7 @@ export default async function MonthlyPage() {
             title: "No monthly report yet",
             description:
               "Place monthly automation markdown under state/monthly/ and run npm run import.",
-            actions: [{ icon: CalendarDays, label: "Library / Reports", tone: "primary" }]
+            actions: [{ icon: CalendarDays, label: "Monthly schedule", tone: "primary" }]
           }}
         />
       </section>
@@ -55,18 +69,33 @@ export default async function MonthlyPage() {
   const title = displayMonthlyTitle(report.periodStart);
   const range = formatPeriodRange(report.periodStart, report.periodEnd);
 
+  const options: PeriodOption[] = allMonthly.map((m) => ({
+    id: m.id,
+    label: displayMonthlyTitle(m.periodStart),
+    sublabel: m.periodStart?.slice(0, 7) ?? undefined,
+    href: `/dashboard/monthly?id=${m.id}`
+  }));
+  const curIdx = allMonthly.findIndex((m) => m.id === report.id);
+  const prevItem = curIdx >= 0 && curIdx < allMonthly.length - 1 ? allMonthly[curIdx + 1] : null;
+  const nextItem = curIdx > 0 ? allMonthly[curIdx - 1] : null;
+
   return (
     <section className="mx-auto flex max-w-4xl flex-col gap-6">
-      <div>
-        <p className="text-sm font-semibold uppercase tracking-[0.16em] text-primary">Monthly review</p>
-        <h2 className="mt-3 text-4xl font-semibold text-foreground">{title}</h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          {range}
-          {range ? " · " : ""}
-          <Link href="/library/reports" className="text-primary hover:underline">
-            全部报告
-          </Link>
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Monthly review</p>
+          <h2 className="mt-2 text-3xl font-semibold text-foreground">{title}</h2>
+          {range && <p className="mt-1 text-sm text-muted-foreground">{range}</p>}
+        </div>
+        <PeriodListPicker
+          currentId={report.id}
+          currentLabel={report.periodStart?.slice(0, 7) ?? title}
+          prevHref={prevItem ? `/dashboard/monthly?id=${prevItem.id}` : null}
+          nextHref={nextItem ? `/dashboard/monthly?id=${nextItem.id}` : null}
+          prevLabel="上个月"
+          nextLabel="下个月"
+          options={options}
+        />
       </div>
       <PeriodTrackingPanel title="本月追踪" metrics={tracking.metrics} tables={tracking.tables} />
       <MonthlyReportView sections={sections} />

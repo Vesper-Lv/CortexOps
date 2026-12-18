@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { ArrowLeft, ArrowRight, BookOpen, CheckCircle2, Cpu, ListChecks } from "lucide-react";
+import { BookOpen, CheckCircle2, Cpu, ListChecks } from "lucide-react";
 import { WorkbenchPage } from "@/components/layout/workbench-page";
 import { ActiveTasksStrip } from "@/components/dashboard/active-tasks-strip";
+import { DailyCalendarPicker } from "@/components/dashboard/date-picker-nav";
 import { FivePartSummary } from "@/components/dashboard/five-part-summary";
 import { LegacyPractice } from "@/components/dashboard/legacy-practice";
 import { PracticePicker } from "@/components/dashboard/practice-picker";
@@ -71,39 +72,12 @@ export default async function TodayPage({ searchParams }: PageProps) {
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-3">
             <h2 className="text-3xl font-semibold text-foreground">Today</h2>
-            <div className="inline-flex items-center rounded-lg border border-border bg-surface text-sm">
-              {adjacent.prevDate ? (
-                <Link
-                  href={`/dashboard/today?date=${adjacent.prevDate}`}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-muted-foreground transition hover:text-foreground"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  <span>前一天</span>
-                </Link>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 text-muted-foreground/40">
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  <span>前一天</span>
-                </span>
-              )}
-              <span className="border-x border-border px-3 py-1 font-medium text-foreground">
-                {date}
-              </span>
-              {adjacent.nextDate ? (
-                <Link
-                  href={`/dashboard/today?date=${adjacent.nextDate}`}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-muted-foreground transition hover:text-foreground"
-                >
-                  <span>后一天</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 text-muted-foreground/40">
-                  <span>后一天</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </span>
-              )}
-            </div>
+            <DailyCalendarPicker
+              date={date}
+              prevDate={adjacent.prevDate}
+              nextDate={adjacent.nextDate}
+              availableDates={adjacent.availableDates}
+            />
           </div>
         </div>
 
