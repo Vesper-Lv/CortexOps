@@ -1,0 +1,167 @@
+# CortexOps standalone podcast feed preferences (Podwise Open API v1)
+# Synced into state/podcasts/episodes.jsonl (independent of daily 8-10 shortlist).
+
+[sync]
+lookback_days = 14
+max_episodes_per_show = 3
+processed_only = true
+preferred_language = "zh"
+
+[preferences]
+boost_keywords = [
+  "AI",
+  "Agent",
+  "LLM",
+  "pricing",
+  "GTM",
+  "commercialization",
+  "unit economics",
+  "retention",
+  "enterprise",
+  "SaaS",
+  "B2B",
+  "2B",
+  "eval",
+  "workflow",
+  "MCP",
+  "coding",
+  "product",
+  "商业化",
+  "定价",
+  "增长",
+  "留存",
+  "企业",
+  "创业",
+  "产品",
+  "出海",
+]
+exclude_keywords = [
+  "trailer",
+  "teaser",
+  "预告",
+  "番外广告",
+]
+
+# --- Chinese Curated Shows (8) ---
+
+[[podcasts]]
+slug = "zhang-xiaojun"
+name = "张小珺商业访谈录"
+search_query = "张小珺商业访谈录"
+language = "zh"
+category = "ai_founder"
+podwise_id = "189"
+
+[[podcasts]]
+slug = "42-zhangjing"
+name = "42章经"
+search_query = "42章经"
+language = "zh"
+category = "product_growth"
+podwise_id = "293"
+
+[[podcasts]]
+slug = "sv101"
+name = "硅谷101"
+search_query = "硅谷101"
+language = "zh"
+category = "ai_founder"
+podwise_id = "607"
+
+[[podcasts]]
+slug = "crossing"
+name = "十字路口Crossing"
+search_query = "十字路口Crossing"
+language = "zh"
+category = "product_growth"
+podwise_id = "4764"
+
+[[podcasts]]
+slug = "ai-alchemy"
+name = "AI炼金术"
+search_query = "AI炼金术"
+language = "zh"
+category = "engineering_eval"
+podwise_id = "21958"
+
+[[podcasts]]
+slug = "business-is-like-this"
+name = "商业就是这样"
+search_query = "商业就是这样"
+language = "zh"
+category = "commercialization_gtm"
+podwise_id = "939"
+
+[[podcasts]]
+slug = "whats-next-tech"
+name = "What's Next｜科技早知道"
+search_query = "科技早知道"
+language = "zh"
+category = "ai_founder"
+podwise_id = "654"
+
+[[podcasts]]
+slug = "cross-border-visit"
+name = "跨国串门儿计划"
+search_query = "跨国串门儿计划"
+language = "zh"
+category = "commercialization_gtm"
+podwise_id = "14534"
+
+# --- English Curated Shows (7, read via Podwise Chinese summaries) ---
+
+[[podcasts]]
+slug = "lennys-podcast"
+name = "Lenny's Podcast"
+search_query = "Lenny's Podcast"
+language = "en"
+category = "product_growth"
+podwise_id = "31620"
+
+[[podcasts]]
+slug = "no-priors"
+name = "No Priors"
+search_query = "No Priors"
+language = "en"
+category = "ai_founder"
+podwise_id = "43"
+
+[[podcasts]]
+slug = "training-data-sequoia"
+name = "Training Data"
+search_query = "Training Data Sequoia"
+language = "en"
+category = "commercialization_gtm"
+podwise_id = "9849"
+
+[[podcasts]]
+slug = "latent-space"
+name = "Latent Space"
+search_query = "Latent Space"
+language = "en"
+category = "engineering_eval"
+podwise_id = "653"
+
+[[podcasts]]
+slug = "bg2pod"
+name = "BG2Pod"
+search_query = "BG2Pod"
+language = "en"
+category = "commercialization_gtm"
+podwise_id = "4693"
+
+[[podcasts]]
+slug = "20vc"
+name = "The Twenty Minute VC (20VC)"
+search_query = "The Twenty Minute VC 20VC"
+language = "en"
+category = "commercialization_gtm"
+podwise_id = "778"
+
+[[podcasts]]
+slug = "dwarkesh-podcast"
+name = "Dwarkesh Podcast"
+search_query = "Dwarkesh Podcast"
+language = "en"
+category = "ai_founder"
+podwise_id = "1396"

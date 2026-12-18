@@ -1,0 +1,44 @@
+# CortexOps Grok X dual-track monitoring config (xAI Responses API + x_search)
+# Track A: 20 curated handles (xAI per-request limit = 20).
+# Track B: Focused Commercialization / GTM / AI PM workflow topic radar.
+
+[api]
+base_url = "https://api.x.ai/v1/responses"
+model = "grok-4-1-fast-non-reasoning"
+lookback_days = 2
+max_items_per_track = 4
+max_total_items = 6
+
+[track_a_curated_handles]
+enabled = true
+# 8 high-signal accounts from user's follow list + 12 AI Product / GTM / Builder voices
+handles = [
+  "levie",
+  "AravSrinivas",
+  "kevinweil",
+  "demishassabis",
+  "miramurati",
+  "mntruell",
+  "Benioff",
+  "gdb",
+  "lennysan",
+  "jasonlk",
+  "sarahguo",
+  "eladgil",
+  "garrytan",
+  "amasad",
+  "karpathy",
+  "swyx",
+  "simonw",
+  "emollick",
+  "alexalbert__",
+  "OfficialLoganK",
+]
+
+[track_b_topic_radar]
+enabled = true
+topics = [
+  "AI startup pricing strategy (seat vs usage vs outcome-based pricing, credit bundling)",
+  "vertical AI GTM teardown, 2B enterprise adoption, ROI, retention and unit economics",
+  "first-hand AI PM / Agent / Claude Code / Codex / Cursor workflow teardown and eval lessons",
+]

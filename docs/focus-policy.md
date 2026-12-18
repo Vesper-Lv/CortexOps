@@ -97,17 +97,126 @@ engineering
 
 ## 4. Active Focus Rules
 
+> Note on `end_date`: `null` marks an evergreen long-term rule that remains active until explicitly paused or archived. Dated rules auto-expire after `end_date` and stop affecting runs automatically.
+
+### Commercialization & GTM Teardown
+
+```yaml
+focus_id: focus-commercialization-gtm-teardown
+name: Commercialization & GTM Teardown
+description: Continuously capture AI startup pricing strategies (seat, usage,
+  hybrid, outcome-based), vertical GTM teardowns, 2B ROI proof, retention,
+  churn diagnostics, and unit economics cases across daily, weekly, and
+  monthly radar runs.
+status: active
+priority_boost: high
+source_types:
+  - official_blog
+  - product_launch
+  - newsletter
+  - podcast
+  - personal_blog
+  - x_post
+  - industry_report
+  - media_article
+  - community_discussion
+content_tags:
+  - business model
+  - GTM
+  - pricing
+  - retention
+  - unit economics
+  - 2B
+  - B2B
+  - enterprise AI
+  - ROI
+  - vertical AI
+  - AI PM
+candidate_pool_boost:
+  - product
+applies_to:
+  - daily_radar
+  - weekly_execution_review
+  - monthly_review
+start_date: 2026-12-18
+end_date: null
+review_cadence: weekly
+created_at: 2026-12-18
+updated_at: 2026-12-18
+notes: Long-term core rule. Ensure daily and weekly radars go beyond models,
+  papers, and open-source launches to surface concrete commercialization
+  mechanics, pricing experiments, distribution moats, enterprise adoption
+  friction, and unit-economics teardowns.
+```
+
+### Job Interview Proof
+
+```yaml
+focus_id: focus-job-interview-proof
+name: Job Interview Proof
+description: Time-boxed sprint rule through pre-Spring Festival (2027-02-05).
+  Boost signals that cleanly translate into 2B AI PM judgment, Eval case
+  studies, or 1-3 day Vibe Coding prototypes, with a single lightweight
+  interview-angle hint rather than heavy multi-field homework.
+status: active
+priority_boost: high
+source_types:
+  - official_blog
+  - product_launch
+  - github_repo
+  - github_release
+  - newsletter
+  - podcast
+  - personal_blog
+  - x_post
+  - industry_report
+  - media_article
+  - community_discussion
+content_tags:
+  - 2B
+  - B2B
+  - enterprise AI
+  - AI PM
+  - Vibe Coding
+  - AI coding
+  - workflow automation
+  - agent workflow
+  - eval
+  - MVP
+  - prototype
+  - GTM
+  - ROI
+  - portfolio
+  - interview story
+candidate_pool_boost:
+  - product
+  - engineering
+applies_to:
+  - daily_radar
+  - weekly_execution_review
+  - monthly_review
+start_date: 2026-12-18
+end_date: 2027-02-05
+review_cadence: weekly
+created_at: 2026-07-02
+updated_at: 2026-12-18
+notes: Slimmed sprint rule. Do NOT downgrade unrelated commercialization or
+  cross-disciplinary signals; only boost matching signals and add one short
+  hint ("面试切入点") on the card. Auto-expires after 2027-02-05 for seamless
+  return to long-term mode.
+```
+
 ### GitHub Practice Fit
 
 ```yaml
 focus_id: focus-github-practice-fit
 name: GitHub Practice Fit
-description: Prefer GitHub repositories, releases, issues, and pull requests
-  that can be directly tried, lightly replicated, or converted into a small
-  AI PM / indie developer artifact. Stars and engineering popularity are
-  secondary to practice fit for the user's current stage.
+description: Long-term GitHub noise filter. Block recurring high-star
+  incumbents and heavy infrastructure repos; pass through at most 1-2 fresh
+  projects per daily run that can be tried in 1-3 hours and converted into a
+  portfolio demo or product insight.
 status: active
-priority_boost: high
+priority_boost: medium
 source_types:
   - github_repo
   - github_release
@@ -120,7 +229,6 @@ content_tags:
   - memory
   - workflow
   - developer tool
-  - infra
   - demo
   - MVP
   - portfolio
@@ -131,93 +239,51 @@ applies_to:
   - daily_radar
   - weekly_execution_review
   - monthly_review
-  - paper_radar
 start_date: 2026-07-01
-end_date: 2026-07-14
+end_date: null
 review_cadence: weekly
 created_at: 2026-07-01
-updated_at: 2026-07-01
-notes: Prefer projects with a clear trial path, low-to-medium entry barrier,
-  1-3 hour minimum replication scope, product insight for AI PM work, and
-  visible portfolio potential. Downgrade high-star projects that are mainly
-  deep infra, hard to run, or useful only as architecture appreciation.
+updated_at: 2026-12-18
+notes: Long-term filter role (medium boost). Cap daily radar GitHub items at
+  1-2 fresh, runnable repos with low-to-medium entry barrier and 1-3 hour
+  trial scope. Suppress high-star repeat incumbents and deep infra.
 ```
 
-### Job Interview Proof
+## 4.1 Commercialization & GTM Teardown Rules
 
-```yaml
-focus_id: focus-job-interview-proof
-name: Job Interview Proof
-description: Prioritize information that helps the user prove AI PM job
-  readiness: 2B product judgment, AI PM workflow thinking, fast industry
-  adaptation, Vibe Coding execution, and the ability to validate results
-  quickly through demos, memos, teardowns, or portfolio artifacts.
-status: active
-priority_boost: high
-source_types:
-  - official_blog
-  - product_launch
-  - github_repo
-  - github_release
-  - github_issue
-  - github_pull_request
-  - newsletter
-  - podcast
-  - personal_blog
-  - industry_report
-  - media_article
-  - community_discussion
-content_tags:
-  - 2B
-  - B2B
-  - enterprise AI
-  - AI PM
-  - AI product management
-  - Vibe Coding
-  - AI coding
-  - workflow automation
-  - agent workflow
-  - eval
-  - MVP
-  - prototype
-  - product validation
-  - GTM
-  - ROI
-  - integration
-  - security
-  - collaboration
-  - portfolio
-  - interview story
-candidate_pool_boost:
-  - product
-  - paper
-  - engineering
-applies_to:
-  - daily_radar
-  - weekly_execution_review
-  - paper_radar
-  - monthly_review
-start_date: 2026-07-02
-end_date: 2026-08-31
-review_cadence: weekly
-created_at: 2026-07-02
-updated_at: 2026-07-02
-notes: Prefer signals that can become interview-ready proof within 1-3 days:
-  demo, product memo, competitive teardown, validation note, workflow diagram,
-  eval case, or portfolio artifact. Downgrade interesting but non-actionable
-  news, consumer AI novelty, and deep technical topics that cannot support a
-  job-search narrative or rapid validation evidence.
-```
-
-## 4.1 GitHub Practice Fit Rules
-
-When the `GitHub Practice Fit` focus rule is active, GitHub recommendations
-should be selected for practice value before engineering popularity.
+When `Commercialization & GTM Teardown` is active (long-term default), radar
+outputs should regularly surface concrete business and distribution mechanics
+alongside product and engineering signals.
 
 ### Selection Gate
 
-A GitHub project should usually match at least two of these traits before it is
-recommended as a main repo:
+A signal is a strong fit when it provides concrete evidence on at least one of:
+
+- **Pricing & Packaging**: seat vs. usage vs. outcome-based pricing shifts,
+  credit/quota bundling, free-to-paid conversion friction, or enterprise tier
+  packaging.
+- **Vertical GTM & Distribution**: how an AI startup acquires, activates, or
+  expands within a specific vertical or workflow (wedge, PLG vs. sales-led,
+  channel/ecosystem integration).
+- **Retention & Unit Economics**: gross margin pressure from inference costs,
+  NRR/churn lessons, enterprise adoption gaps, or measurable 2B ROI.
+
+### Quality Guardrail
+
+- Prefer first-hand founder/operator teardowns, earnings/financial disclosures,
+  credible customer case studies, or structured podcast/X threads with numbers.
+- Ignore generic "AI will disrupt SaaS" hot takes with no pricing, retention,
+  or distribution evidence.
+
+## 4.2 GitHub Practice Fit Rules
+
+When the `GitHub Practice Fit` focus rule is active, treat it as a **GitHub
+noise filter** that selects for fresh practice value before historical stars.
+
+### Selection Gate
+
+Keep at most **1-2 GitHub items** in a daily radar shortlist. A GitHub project
+should usually match at least two of these traits before inclusion:
 
 - It has an online demo, playground, hosted app, example output, or a very clear
   local quickstart.
@@ -233,8 +299,10 @@ recommended as a main repo:
 
 ### Downgrade Conditions
 
-Downgrade or avoid GitHub projects when:
+Downgrade or suppress GitHub projects when:
 
+- it is a recurring high-star incumbent (e.g. established workflow/chat
+  frameworks or general interview guides) with no material new release
 - the project is mainly deep infrastructure and cannot be tried or replicated in
   the near term
 - the setup requires heavy cloud resources, complex deployment, private models,
@@ -281,70 +349,46 @@ When monthly background sources are scanned under this focus rule:
 - Promote a monthly background-source item only when it can feed next month's
   product, engineering, or paper pool.
 
-## 4.2 Job Interview Proof Rules
+## 4.3 Job Interview Proof Rules (Pre-Spring Festival Sprint)
 
-When the `Job Interview Proof` focus rule is active, automation outputs should
-prioritize signals that can strengthen the user's AI PM interview narrative and
-portfolio evidence.
+When `Job Interview Proof` is active (through `2027-02-05`), automations should
+lightly boost signals that strengthen the user's AI PM interview narrative
+without creating homework fatigue or crowding out commercialization and
+cross-disciplinary insights.
 
-### Selection Gate
+### Selection Gate (Boost-Only, Non-Exclusionary)
 
-A signal is a strong fit when it can answer at least two of these questions:
+Boost a signal when it clearly supports at least one of these angles:
 
-- Does it help the user discuss 2B / enterprise AI product judgment, such as
-  ROI, workflow integration, security, collaboration, admin controls, or change
-  management?
-- Does it help explain an AI PM workflow, such as problem framing, model
-  capability boundaries, eval, agent workflow design, launch risk, or user
-  validation?
-- Can it become a fast validation artifact within 1-3 days, such as a demo,
-  product memo, competitive teardown, workflow diagram, landing-page test,
-  eval case, or small Vibe Coding prototype?
-- Can it support a STAR-style interview story: situation, judgment, action,
-  result?
-- Does it show the user's ability to adapt to current industry rhythm and turn
-  new information into action quickly?
+- **2B AI PM Judgment**: enterprise ROI, workflow integration, security,
+  collaboration, permissions, or adoption trade-offs.
+- **Eval & AI PM Workflow**: problem framing, model capability boundaries,
+  eval design, agent reliability, or launch risk management.
+- **1-3 Day Vibe Coding Proof**: a concrete idea or repo that can become a
+  small prototype, competitive teardown, or portfolio artifact within 1-3 days.
 
-### Downgrade Conditions
+### Lightweight Output Contract
 
-Downgrade or avoid signals when:
+- **No mandatory 6-field homework block**: do not require filling separate
+  multi-field interview forms on every promoted signal.
+- **No exclusionary downgrade**: do not penalize commercialization, podcast,
+  or neuroscience/cognitive-science signals merely because they are not direct
+  job-interview stories.
+- **Single light hint**: when a card matches this rule, attach at most one
+  short sentence (`面试切入点`) noting how it can be used in an interview
+  discussion or 1-3 day proof.
+- **Auto-expiration**: after `2027-02-05`, this rule expires automatically and
+  no longer adjusts weights.
 
-- they are interesting industry news but do not support job-search readiness,
-  interview narrative, or a next action
-- they are consumer AI novelty without relevance to 2B, AI PM, workflow, or
-  validation
-- they require deep technical investment before any visible result can be shown
-- they cannot become a demo, memo, teardown, validation note, learning task, or
-  portfolio artifact within one week
+## 4.4 Independent Weekly Lane: Neuroscience × Psychology Paper Radar
 
-### Required Interview-Proof Fields
-
-When a signal is promoted by this focus rule, include:
-
-```text
-interview_relevance: high / medium / low
-target_role_signal: 2B / AI PM / Vibe Coding / rapid validation / portfolio
-proof_artifact
-validation_window: same day / 1-3 days / one week
-interview_story_angle
-next_proof_action
-```
-
-### Monthly Background Calibration
-
-When monthly background sources are scanned under this focus rule:
-
-- Use them to decide which AI PM, agent, MCP, eval, workflow automation, and
-  Vibe Coding directions are worth next month's attention.
-- Keep only directions that can support 2B AI PM judgment, AI workflow design,
-  eval thinking, agent / MCP integration, rapid validation, or portfolio
-  evidence.
-- Downgrade background directions that are intellectually interesting but cannot
-  become a demo, memo, teardown, validation note, workflow diagram, eval case, or
-  portfolio artifact within one month.
-- Treat background sources as calibration signals. They can justify "continue",
-  "observe with lower weight", "stop", or "build this month", but they should
-  not become daily news items by themselves.
+- `prompts/ai-paper-radar.md` runs as a dedicated weekly lane selecting 5
+  papers per week (`q-bio.NC` + cognitive psychology, 2-3 neuroscience + 2-3
+  psychology/cognitive science) into `state/weekly/paper/YYYY-MM-DD-paper-radar.md`.
+- It does **not** compete for daily radar shortlist slots.
+- Daily arXiv noise reduction applies only to broad `cs.AI`/`cs.LG`/`cs.CL`
+  preprints and must never disable or downgrade the weekly neuroscience ×
+  psychology lane.
 
 ## 5. How Automations Should Apply Focus Rules
 
