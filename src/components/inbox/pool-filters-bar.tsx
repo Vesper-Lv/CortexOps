@@ -1,7 +1,8 @@
 import Link from "next/link";
 import type { Route } from "next";
-import { POOL_OPTIONS } from "@/shared/poolOptions";
 import { PRIORITY_OPTIONS } from "@/shared/priorityOptions";
+
+const SEMANTIC_POOL_FILTERS = ["product", "engineering", "paper", "archive"] as const;
 
 const STATUS_FILTERS: { label: string; value?: string; href?: Route }[] = [
   { label: "All" },
@@ -64,7 +65,7 @@ export function PoolFiltersBar({
         >
           All
         </Link>
-        {POOL_OPTIONS.filter((p) => p !== "drop").map((p) => (
+        {SEMANTIC_POOL_FILTERS.map((p) => (
           <Link
             key={p}
             href={buildHref({ status: activeStatus, pool: p, priority: activePriority })}

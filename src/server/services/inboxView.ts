@@ -7,6 +7,13 @@ import type { InboxSignal, PoolGroup, PendingBacklogSignal } from "@/shared/inbo
 export type { InboxSignal, PoolGroup, PendingBacklogSignal } from "@/shared/inboxTypes";
 export { getCandidatePoolGroups } from "@/server/services/candidatePools";
 
+const SEMANTIC_POOL_ALIASES: Record<string, string[]> = {
+  product: ["product", "product_inspiration"],
+  engineering: ["engineering", "demo_replication", "knowledge_gap", "personal_work"],
+  paper: ["paper", "paper_candidate"],
+  archive: ["archive"]
+};
+
 export async function getCandidatePools(filters?: {
   humanStatus?: string;
   pool?: string;
@@ -15,11 +22,15 @@ export async function getCandidatePools(filters?: {
   const groups = await getCandidatePoolGroups();
   if (!filters?.humanStatus && !filters?.pool && !filters?.priority) return groups;
 
+  const allowedPools = filters.pool
+    ? new Set(SEMANTIC_POOL_ALIASES[filters.pool] ?? [filters.pool])
+    : null;
+
   return groups
     .filter((g) => {
-      if (!filters.pool) return true;
+      if (!allowedPools) return true;
       const normalized = g.poolName.replace(/-/g, "_");
-      return normalized === filters.pool || g.poolName === filters.pool;
+      return allowedPools.has(normalized) || allowedPools.has(g.poolName);
     })
     .map((g) => ({
       poolName: g.poolName,

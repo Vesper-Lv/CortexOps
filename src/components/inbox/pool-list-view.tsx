@@ -3,8 +3,7 @@
 import { useState, useTransition } from "react";
 import {
   moveCandidatePool,
-  updateCandidatePriorityAction,
-  watchCandidateAction
+  updateCandidatePriorityAction
 } from "@/server/actions/candidateActions";
 import { promoteCandidateToTaskAction } from "@/server/actions/taskActions";
 import { IconButton } from "@/components/shared/icon-button";
@@ -14,7 +13,7 @@ import {
   type PoolOption
 } from "@/shared/poolOptions";
 import { PRIORITY_OPTIONS } from "@/shared/priorityOptions";
-import { canPromoteItem, canWatchCandidate } from "@/shared/signalStatus";
+import { canPromoteItem } from "@/shared/signalStatus";
 import { notifyUndoPushed } from "@/shared/undoBus";
 import type { PoolGroup } from "@/shared/inboxTypes";
 
@@ -56,11 +55,6 @@ export function PoolListView({ groups }: PoolListViewProps) {
         </thead>
         <tbody>
           {rows.map((item) => {
-            const showWatch = canWatchCandidate({
-              humanStatus: item.humanStatus,
-              status: item.status,
-              finalPool: item.finalPool
-            });
             const showConvert =
               canPromoteItem({
                 humanStatus: item.humanStatus,
@@ -139,21 +133,6 @@ export function PoolListView({ groups }: PoolListViewProps) {
                 </td>
                 <td className="border-b border-border px-3 py-2">
                   <div className="flex flex-wrap gap-1">
-                    {showWatch && item.status !== "watching" && (
-                      <button
-                        type="button"
-                        disabled={pending}
-                        title="标记为持续追踪（watching）：暂不转任务，留作后续进展观察"
-                        onClick={() =>
-                          startTransition(async () => {
-                            notifyUndoPushed(await watchCandidateAction(item.id));
-                          })
-                        }
-                        className="rounded border border-border px-2 py-0.5 text-xs hover:bg-muted disabled:opacity-50"
-                      >
-                        关注
-                      </button>
-                    )}
                     {showConvert && (
                       <button
                         type="button"

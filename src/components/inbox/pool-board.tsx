@@ -15,8 +15,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   moveCandidatePool,
-  updateCandidatePriorityAction,
-  watchCandidateAction
+  updateCandidatePriorityAction
 } from "@/server/actions/candidateActions";
 import { promoteCandidateToTaskAction } from "@/server/actions/taskActions";
 import { IconButton } from "@/components/shared/icon-button";
@@ -27,7 +26,7 @@ import {
   type PoolOption
 } from "@/shared/poolOptions";
 import { PRIORITY_OPTIONS } from "@/shared/priorityOptions";
-import { canPromoteItem, canWatchCandidate } from "@/shared/signalStatus";
+import { canPromoteItem } from "@/shared/signalStatus";
 import { notifyUndoPushed } from "@/shared/undoBus";
 import type { PoolGroup } from "@/shared/inboxTypes";
 
@@ -47,7 +46,6 @@ function PoolCard({
   pending,
   onMove,
   onPriority,
-  onWatch,
   onTask,
   onDrop
 }: {
@@ -56,7 +54,6 @@ function PoolCard({
   pending: boolean;
   onMove: (candidateId: string, toPool: string) => void;
   onPriority: (candidateId: string, priority: string) => void;
-  onWatch: (candidateId: string) => void;
   onTask: (candidateId: string) => void;
   onDrop: (candidateId: string) => void;
 }) {
@@ -66,11 +63,6 @@ function PoolCard({
   });
 
   const style = transform ? { transform: CSS.Translate.toString(transform) } : undefined;
-  const showWatch = canWatchCandidate({
-    humanStatus: item.humanStatus,
-    status: item.status,
-    finalPool: item.finalPool
-  });
   const showConvert =
     canPromoteItem({
       humanStatus: item.humanStatus,
@@ -149,17 +141,6 @@ function PoolCard({
               </option>
             ))}
           </select>
-          {showWatch && lifecycleStatus !== "watching" && (
-            <button
-              type="button"
-              disabled={pending}
-              title="标记为持续追踪（watching）：暂不转任务，留作后续进展观察"
-              onClick={() => onWatch(item.id)}
-              className="rounded border border-border bg-surface px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
-            >
-              关注
-            </button>
-          )}
           {showConvert && (
             <button
               type="button"
@@ -200,7 +181,6 @@ function PoolColumn({
   pending,
   onMove,
   onPriority,
-  onWatch,
   onTask,
   onDrop
 }: {
@@ -208,7 +188,6 @@ function PoolColumn({
   pending: boolean;
   onMove: (candidateId: string, toPool: string) => void;
   onPriority: (candidateId: string, priority: string) => void;
-  onWatch: (candidateId: string) => void;
   onTask: (candidateId: string) => void;
   onDrop: (candidateId: string) => void;
 }) {
@@ -237,7 +216,6 @@ function PoolColumn({
             pending={pending}
             onMove={onMove}
             onPriority={onPriority}
-            onWatch={onWatch}
             onTask={onTask}
             onDrop={onDrop}
           />
@@ -273,13 +251,6 @@ export function PoolBoard({ groups }: PoolBoardProps) {
   const runPriority = (candidateId: string, priority: string) => {
     startTransition(async () => {
       const receipt = await updateCandidatePriorityAction(candidateId, priority);
-      notifyUndoPushed(receipt);
-    });
-  };
-
-  const runWatch = (candidateId: string) => {
-    startTransition(async () => {
-      const receipt = await watchCandidateAction(candidateId);
       notifyUndoPushed(receipt);
     });
   };
@@ -326,7 +297,6 @@ export function PoolBoard({ groups }: PoolBoardProps) {
             pending={pending}
             onMove={runMove}
             onPriority={runPriority}
-            onWatch={runWatch}
             onTask={runTask}
             onDrop={runDrop}
           />
