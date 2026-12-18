@@ -363,6 +363,45 @@ class GenerationTests(unittest.TestCase):
         pools.mkdir()
         (pools / "product-inspiration.jsonl").write_text("PRODUCTION HUMAN DECISIONS")
         w.recover(day=DATE, report_only=True)
+    def test_compact_context_preserves_evidence_and_deduplicates_history(self):
+        w = self.instance()
+        states = sources.verify(self.root, DATE)
+        facts = gen.trusted_facts(self.root, DATE, states)
+        fact = facts[0]
+        fact["original_verification"].update(
+            status="verified_content", page_title="Agent", extracted_text="x" * 4500,
+            receipt_path="evidence/receipt.json", network_diagnostics="private" * 1000)
+        fact["source_evidence"] = [dict(fact["source_evidence"][0])] * 3
+        before = json.dumps(facts)
+        row = {"date": "2026-11-26", "canonical_key": fact["canonical_key"],
+               "display_summary": "prior event", "duplicate_status": "material_update",
+               "novelty_reason": "new release", "unneeded": "noise" * 1000}
+        history = w.daily / "active/2026-11-26-links.jsonl"
+        sources.atomic_write(history, (json.dumps(row) + "\n").encode())
+        memory = w.root / "state/memory/ai-pm-7d.jsonl"
+        sources.atomic_write(memory, (json.dumps(row) + "\n" + json.dumps({**row, "date": "2026-11-24"}) + "\n").encode())
+        protected = {p: p.read_bytes() for p in (history, memory, w.root / states["aihot"]["path"])}
+        import tempfile
+        with tempfile.TemporaryDirectory() as name:
+            stage = Path(name)
+            context = gen._stage(w, DATE, states, stage, facts)
+            legacy = json.loads((stage / "facts.json").read_text())
+            self.assertEqual(legacy[0]["display_summary"], facts[0]["display_summary"])
+            self.assertEqual(context["facts"][0]["canonical_key"], fact["canonical_key"])
+            checked = context["facts"][0]["original_verification"]
+            self.assertEqual(checked["status"], "verified_content")
+            self.assertEqual(len(checked["extracted_text"]), 4000)
+            self.assertTrue(checked["excerpt_truncated"])
+            self.assertEqual(checked["receipt_path"], "evidence/receipt.json")
+            self.assertNotIn("network_diagnostics", checked)
+            self.assertEqual(len(context["history"]), 1)
+            self.assertEqual(context["history"][0]["novelty_reason"], ["new release"])
+            for policy in context["policies"]:
+                self.assertEqual(policy["sha256"], sources.digest(policy["text"].encode()))
+            self.assertLess(len(json.dumps(context["facts"]).encode()), len(before.encode()))
+        self.assertEqual(json.dumps(facts), before)
+        self.assertEqual({p: p.read_bytes() for p in protected}, protected)
+
     def test_import_false_receipt_stays_failed(self):
         w = self.instance(importer=lambda job: {**self.receipt(job), "links_sha256": "wrong"})
         w.recover(day=DATE, report_only=True)
