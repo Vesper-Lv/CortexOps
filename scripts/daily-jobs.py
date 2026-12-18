@@ -16,6 +16,8 @@ def main(argv=None):
     parser.add_argument("--workbench-root", type=Path)
     parser.add_argument("--database", type=Path)
     parser.add_argument("--codex-bin")
+    parser.add_argument("--agy-bin")
+    parser.add_argument("--provider", choices=("antigravity", "openai"))
     parser.add_argument("--model", help="explicit model proposal; no automatic substitution")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("inventory", "backfill", "status"):
@@ -36,13 +38,14 @@ def main(argv=None):
     control.add_argument("--choice", choices=("candidate", "previous", "pause"))
     propose = commands.add_parser("model-propose")
     propose.add_argument("model")
-    propose.add_argument("--provider", default="openai")
+    propose.add_argument("--provider", choices=("antigravity", "openai"), default="antigravity")
     approve = commands.add_parser("model-approve")
     approve.add_argument("--date", required=True)
     approve.add_argument("--fingerprint", required=True)
     approve.add_argument("--choice", choices=("candidate", "previous", "pause"), required=True)
     args = parser.parse_args(argv)
-    runtime = Runtime(args.data_root, cli=args.codex_bin, model=args.model)
+    cli_bin = args.agy_bin if args.agy_bin else args.codex_bin
+    runtime = Runtime(args.data_root, cli=cli_bin, model=args.model, provider=args.provider)
     worker = Worker(args.data_root, workbench_root=args.workbench_root, database=args.database, runtime=runtime)
     try:
         if args.command == "inventory":

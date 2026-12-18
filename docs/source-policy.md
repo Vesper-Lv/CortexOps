@@ -193,10 +193,11 @@ Rules:
 
 ### GitHub
 
-- Prefer repos with recent activity, clear product relevance, and reusable workflows.
-- Do not optimize only for historical stars.
+- Prefer repos with recent activity, recent creation or material releases, clear product relevance, and reusable workflows.
+- **Stop ranking only by historical total stars.** Filter out stale mega-repos ("老面孔") that resurface repeatedly without material product/workflow breakthroughs.
+- Daily shortlist cap: **at most 1–2 GitHub repositories per day** (preferring high `practice_fit` and 3–8h replicability).
 - Consider:
-  - recent growth
+  - recent growth & freshness (`pushed` / `created` recency)
   - release cadence
   - issue / PR quality
   - engineering signal
@@ -207,13 +208,20 @@ Rules:
 
 - Use papers to scan research direction and product implications.
 - Do not deeply unpack papers in the daily radar.
+- **Daily arXiv cap**: keep **at most 1–2 strong product / eval / agent-workflow papers** in the daily shortlist; archive pure-theory or incremental benchmark papers into the muted layer.
+- Never weaken the independent weekly Neuroscience × Psychology 5-paper radar (`prompts/ai-paper-radar.md`, 5 papers/week).
 - If a paper is worth reading deeply, label it as a weekly paper candidate.
-- Use weekly paper radar for deep reading.
 
-### Newsletters / Blogs / X
+### Routine Model Releases & Pricing Tweaks
+
+- **Do not spend daily 8–10 shortlist slots on routine minor model bumps, incremental benchmark leaderboards, or routine API price tweaks.** Those are tracked automatically in `state/models/` (OpenRouter + LiteLLM Diff engine) and surfaced in Workbench `/tools/models`.
+- Only **generational or disruptive model releases** enter the daily shortlist, and daily commentary must focus strictly on **commercialization, pricing/GTM shift, and product/workflow impact** rather than raw parameter specs.
+
+### Newsletters / Blogs / X (including Grok X Dual-Track)
 
 - Prefer first-hand commentary from builders, researchers, and product leaders.
-- Use these mainly to detect direction, language shifts, and emerging workflows.
+- Use these mainly to detect direction, commercialization/GTM teardowns, language shifts, and emerging workflows.
+- Native API sources such as Grok X (`grok-x-prefetch.py`) carry `evidence_type=source_api_evidence` with API-bound citations and do not require HTML scraping behind login walls.
 
 ### Industry Reports
 
@@ -331,16 +339,20 @@ The daily AI PM radar should:
    `aihot_summary` separate from CortexOps judgment.
 6. Generate the user-facing report at `state/daily/active/YYYY-MM-DD-report.md` from
    the structured daily longlist.
-7. Use this visible daily order: five-part daily summary, 30-minute reading
-   pack, then remaining links not selected for the reading pack.
-7a. Five-part summary labels (exact markdown bold keys) are:
-    `行业信号`, `工程信号`, `研究信号`, `工作流信号`, `风险提示`.
-    Each section must include at least one prose paragraph after
-    `**Label**：` (bullets allowed under that paragraph).
-7b. Reading-pack JSONL items must include `priority_rationale`, `pool_rationale`,
-    and `content_tags` (1-2 tags from the content-tag vocabulary).
-8. The 30-minute reading pack should contain the P0 detailed-reading items, P1
-   skim-reading items, and GitHub practice-fit candidates. Do not repeat those
+7. Use this visible daily order (v1.1 Plan B):
+   - `## 1. 30 秒早报` (Plan B three-piece briefing — zero audit/system metadata noise in the main briefing text)
+   - `## 2. 今日决策队列（Shortlist，上限 10 条）` (target 8–10 items, hard cap 10)
+   - `## 3. 静音归档层（自动折叠，供检索与周报遗珠扫描）` (all non-selected, non-duplicate links retained in `links.jsonl`)
+   - `## 4. 运行与审计元信息` (collapsed `<details>` block at the bottom holding provenance and ingest status)
+7a. Plan B three-piece briefing labels (exact markdown bold keys) are:
+    `今日 3 件最值得知道的事`, `商业化 / GTM 观察`, `值得试或需要警惕的 1–2 个点`.
+    Each section must include concrete, named, numbered takeaways (short bullets + bold highlights allowed).
+    Legacy five-part reports (`行业信号`, `工程信号`, `研究信号`, `工作流信号`, `风险提示`) remain accepted for historical read compatibility.
+7b. Shortlist (`reading_pack_status=selected`) JSONL items must include `priority_rationale`, `pool_rationale`,
+    `content_tags` (1-2 tags from the content-tag vocabulary), `read_reason`, and `focus_direction`.
+    All rows carry `triage_layer` (`shortlist` or `muted`) and optional `mute_reason`.
+8. The daily shortlist (8–10 items hard cap) contains P0 detailed-reading items, P1
+   skim-reading items, at most 1–2 GitHub practice-fit candidates, and at most 1–2 product/eval arXiv papers. Do not repeat those
    as separate top-level report sections.
 9. Show the remaining non-selected links after the reading pack. Each remaining
    link should display AI suggested pool, priority, reading-pack candidacy, and

@@ -708,11 +708,21 @@ def _fetch_github(root, date, historical, client, code_root):
         days = int(config.get("since_days", 7))
         if days:
             query += " pushed:>" + (utc_now() - timedelta(days=days)).date().isoformat()
-        url = "https://api.github.com/search/repositories?" + urlencode({"q": query, "sort": "stars", "order": "desc", "per_page": int(config.get("per_page", 15))})
+        created_days = int(config.get("created_within_days", 0))
+        if created_days:
+            query += " created:>" + (utc_now() - timedelta(days=created_days)).date().isoformat()
+        sort_by = str(config.get("sort", "updated"))
+        exclude_repos = {str(repo).strip().lower() for repo in config.get("exclude_repos", []) if isinstance(repo, str)}
+        url = "https://api.github.com/search/repositories?" + urlencode({"q": query, "sort": sort_by, "order": "desc", "per_page": int(config.get("per_page", 15))})
         response = client.get(url, headers)
         source = json_body(response.body)
         validate_raw("github", response.body, date)
-        value = {"fetched_at": timestamp(), "query": url, "items": [{k: item.get(k) for k in ("full_name", "html_url", "description", "stargazers_count", "pushed_at", "topics")} for item in source["items"]]}
+        filtered = [
+            {k: item.get(k) for k in ("full_name", "html_url", "description", "stargazers_count", "pushed_at", "topics")}
+            for item in source["items"]
+            if str(item.get("full_name") or "").strip().lower() not in exclude_repos
+        ]
+        value = {"fetched_at": timestamp(), "query": url, "items": filtered}
         validate_raw("github", json.dumps(value).encode(), date)
         client.remember(response)
         _save_response(root, date, "github", 1, response)

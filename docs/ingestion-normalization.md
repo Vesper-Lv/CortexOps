@@ -486,6 +486,24 @@ candidate
 not_selected
 ```
 
+`triage_layer` (v1.1):
+
+```text
+shortlist
+muted
+```
+
+Daily shortlist (`reading_pack_status=selected`) is hard-capped at **8–10 items (max 10)**. Selected items receive `triage_layer="shortlist"`; all other collected rows receive `triage_layer="muted"` (still written to `*-links.jsonl` for full-text search and weekly missed-gem recovery) with an optional `mute_reason` (`not_selected`, `duplicate_7d`, `duplicate_suppressed`, `pending_metadata`, `unverified_content`, `shortlist_cap_overflow`).
+
+`evidence_type` (v1.1, on `original_verification`):
+
+```text
+original_web_probe
+source_api_evidence
+```
+
+Standard web-probed sources (AIhot, GitHub, arXiv) use `original_web_probe`. Native API sources behind login walls or structured API endpoints (e.g., Grok X `YYYY-MM-DD-grok-x-raw.json`, Podwise) use `source_api_evidence` with API-bound citations and timestamps, allowing shortlist evaluation without scraping login walls.
+
 `suggested_pool` uses the same values as `candidate_pool`. It is the AI's
 recommendation, not the final routing decision.
 

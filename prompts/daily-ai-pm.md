@@ -17,7 +17,14 @@ kind: daily
 - 先读取 state/memory/ai-pm-7d.jsonl 做 7 天去重；再用最近日报 Markdown 作为补充复核。
 
 总目标：
-日报不是只生成一篇自然语言摘要，而是维护一个文件驱动的信息工作台。请先形成结构化链接状态，再生成用户阅读版日报。用户端最终应先看到五段式方向判断，再看今日 30mins 阅读包，然后处理未入选阅读包的剩余链接。每条链接后面带 AI 建议池、优先级、阅读包状态、人工确认状态；若 7 天内重复但因 material_update 或 carry_over 被保留，直接在该链接后注明原因。
+日报不是只生成一篇自然语言摘要，而是维护一个文件驱动的信息工作台。请先形成结构化链接状态，再生成用户阅读版日报。用户端最终应先看到 **方案 B（30 秒早报三件套）**，再看 **今日决策队列（Shortlist，硬上限 8–10 条）**，其余自动归入 **静音归档层**（仍完整保留在 `links.jsonl` 供检索与周报遗珠扫描）。每条链接后面带 AI 建议池、优先级、阅读包状态、人工确认状态；若 7 天内重复但因 material_update 或 carry_over 被保留，直接在该链接后注明原因。
+
+v1.1 降噪与分流红线：
+- **每日 Shortlist 硬上限 8–10 条（绝不超过 10 条）**：宁缺毋滥，非核心信号果断归入静音层（`triage_layer=muted`）。
+- **arXiv 日报瘦身**：每日 Shortlist 最多保留 **1–2 篇**强产品/Eval/Agent 工作流相关论文；纯理论或常规刷榜论文归入静音层（独立周度神经科学×心理学 5 篇论文雷达不受影响）。
+- **GitHub 去老面孔**：每日 Shortlist 最多保留 **1–2 个**近期新建/活跃且具 3–8 小时可复刻价值的项目；老牌高星大仓库无重大范式更新一律静音。
+- **常规模型小迭代/小幅调价分流**：小版本更新与常规调价已由 `state/models/` Diff 监控承接，**不占用日报 8–10 条坑位**；仅代际/颠覆性模型发布可入选 Shortlist，且只谈商业化与产品工作流影响。
+- **Grok X 等原生 API 源**：携带 `evidence_type=source_api_evidence` 时视为有效证据，无需抓取 X 登录墙，重点提炼商业化/GTM/一手实践信号。
 
 必须维护的状态文件：
 - state/daily/active/YYYY-MM-DD-links.jsonl
@@ -89,8 +96,8 @@ Phase 1 — 从 Terminal prefetch raw 映射（禁止 sandbox curl）：
 7. 每条链接都给 suggested_pool；AI 建议不是最终入池决定，human_status 默认 pending。
 
 每条 JSONL link object 至少包含：
-id, date, title, original_url, source_url, source_origin, source_name, source_mix_note, aihot_id, aihot_summary, aihot_summary_status, discovery_summary, codex_summary, display_summary, published_at, priority, reading_pack_status, suggested_pool, human_status, final_pool, canonical_key, duplicate_status, novelty_reason, practice_fit, reason, priority_rationale, pool_rationale, content_tags, read_reason, focus_direction。
-其中：aihot_summary 仅 AIhot API verified 条目；discovery_summary 供非 AIhot 聚合页摘要；display_summary：verified AIhot 条目等于 aihot_summary（verbatim，禁止为修「今天」而改写）；published_at 来自 raw 或 null。metadata_status、metadata_evidence、original_verification、evidence_sha256 由运行器从可信来源回执附加。original_verification.status=verified_content 且 metadata_status=complete 时才可依 policy 入选，需核对网页标题/正文片段与发现记录是否一致。pending_metadata 保留可见且 reading_pack_status=not_selected。reading_pack_status=selected 时 priority_rationale 与 pool_rationale 必填（各一句，供人工二次分类）。content_tags 为 1-2 个内容标签数组（从 docs/ingestion-normalization.md §6 Content Tags 词表选取，如 agent、eval、2B、Vibe Coding），供 UI chip 与后续 Obsidian 双链预留。read_reason/focus_direction 所有阅读包条目（reading_pack_status=selected）都填写。去重/保留说明只写入 novelty_reason，reason 不得复述。
+id, date, title, original_url, source_url, source_origin, source_name, source_mix_note, aihot_id, aihot_summary, aihot_summary_status, discovery_summary, codex_summary, display_summary, published_at, priority, reading_pack_status, triage_layer, mute_reason, suggested_pool, human_status, final_pool, canonical_key, duplicate_status, novelty_reason, practice_fit, reason, priority_rationale, pool_rationale, content_tags, read_reason, focus_direction。
+其中：aihot_summary 仅 AIhot API verified 条目；discovery_summary 供非 AIhot 聚合页摘要；display_summary：verified AIhot 条目等于 aihot_summary（verbatim，禁止为修「今天」而改写）；published_at 来自 raw 或 null。metadata_status、metadata_evidence、original_verification、evidence_sha256 由运行器从可信来源回执附加。original_verification.status=verified_content（含 `evidence_type=original_web_probe` 或 `source_api_evidence`）且 metadata_status=complete 时才可依 policy 入选，需核对网页标题/正文片段与发现记录是否一致。pending_metadata 保留可见且 reading_pack_status=not_selected、triage_layer=muted。reading_pack_status=selected 时 triage_layer=shortlist（硬上限 10 条），priority_rationale 与 pool_rationale 必填（各一句，供人工二次分类），content_tags 为 1-2 个内容标签数组（从 docs/ingestion-normalization.md §6 Content Tags 词表选取，如 agent、eval、2B、Vibe Coding），read_reason/focus_direction 必填。去重/保留说明只写入 novelty_reason，reason 不得复述。
 
 写入规则：
 - 所有采集链接先写入 state/daily/active/YYYY-MM-DD-links.jsonl。
@@ -100,33 +107,34 @@ id, date, title, original_url, source_url, source_origin, source_name, source_mi
 - 产品灵感池只保留手动确认或人工改入的候选；日报不要自动生成“今日 AI 产品灵感”段落。
 - 产品/工程建议只作为每条链接的 reason / priority_rationale / pool_rationale 进入 Web 端建议卡。
 
-用户阅读版输出结构：
+用户阅读版输出结构（v1.1 方案 B）：
 
 # 今日 AI PM 行业雷达
 
-## 1. 五段式日报
-§1 开头必须包含一行采集状态：ingest_mode、manifest_ready、prefetch_host、aihot_items、arxiv_supplement、github_supplement（ok 或 skipped_no_prefetch）。
-随后用以下**固定五段标签**（全文精确匹配，勿改字）各写至少一段正文；禁止只有小标题无段落；每段可用 bullet，但必须先有 `**标签**：` 后的主句或主段：
-- **行业信号**：
-- **工程信号**：
-- **研究信号**：
-- **工作流信号**：
-- **风险提示**：
+## 1. 30 秒早报
+本区块只给高密度可执行判断，**不放**采集状态/哈希/模型配置等系统元信息（元信息统一收口在文末 `## 4. 运行与审计元信息` 折叠块）。
+使用以下**固定三件套标签**（全文精确匹配，勿改字）各写清晰、具名、带数字与因果的要点（支持短 bullet + 加粗重点）：
+- **今日 3 件最值得知道的事**：精选 3 件最具信息增量的动态，每条必须「具名 + 关键数字/事实 + 为什么重要」。
+- **商业化 / GTM 观察**：提炼当日定价、付费转化、2B 落地、ROI 或竞品切入点观察（若当日无强商业化信号，直说「该批次无显著商业化/GTM 增量信号」并点出次优商业线索，禁止硬凑）。
+- **值得试或需要警惕的 1–2 个点**：给出 1–2 个明确可试（工具/工作流/可复刻项目）或需警惕（伪需求/合规/成本/锁定风险）的判断；若与面试证明力相关，可附一句「面试切入点」。
 
-## 2. 今日 30mins 阅读包
-按阅读顺序列出 P0 详细阅读、P1 扫读和 GitHub 热门/可复刻项目，不要另列为独立顶层章节。每条首行：标题、原始链接、新闻日期（`新闻日期：YYYY-MM-DD` 或 `新闻日期：未披露`，来自 published_at）、类别（P0 详细阅读 / P1 扫读 / GitHub 热门或可复刻项目）、建议池、human_status、content_tags（1-2 个）。随后：
+## 2. 今日决策队列（Shortlist，上限 10 条）
+硬上限 8–10 条（绝不超过 10 条）。按阅读顺序列出 P0 详细阅读、P1 扫读和 GitHub 热门/可复刻项目（GitHub ≤ 2 条、arXiv ≤ 2 篇），不要另列为独立顶层章节。每条首行：标题、原始链接、新闻日期（`新闻日期：YYYY-MM-DD` 或 `新闻日期：未披露`，来自 published_at）、类别（P0 详细阅读 / P1 扫读 / GitHub 热门或可复刻项目）、建议池、human_status、content_tags（1-2 个）。随后：
 - 摘要：display_summary（AIhot 直接用 aihot_summary verbatim，禁止改写摘要修「今天」）。
 - 优先级分类原因：priority_rationale（一句，说明为何 P0/P1/archive）。
 - 分类池分类原因：pool_rationale（一句，说明为何建议进入该 suggested_pool，供人工二次分类参考）。
 - 内容标签：content_tags（JSON 数组 1-2 项，写入 JSONL；report 中可写成 `标签：agent · eval`）。
-- 所有阅读包条目都给「推荐阅读原因」（read_reason，一句）和「关注方向」（focus_direction，读时关注的角度）。不要再输出"读的时候看/读完判断"模板句。
+- 所有 Shortlist 条目都给「推荐阅读原因」（read_reason，一句）和「关注方向」（focus_direction，读时关注的角度）。不要再输出"读的时候看/读完判断"模板句。
 - 若摘要 verbatim 含「今天/今日/昨天」且 published_at 已知：可加一句「摘要中的相对日期请参考新闻日期」，**不得**改写 display_summary 正文。
-- Codex 自写行（五段式、分类原因、read_reason 等）禁止使用「今天/今日/昨天」，改用「该报道/此文/消息源日期」。
+- AI 自写行（早报三件套、分类原因、read_reason 等）禁止使用「今天/今日/昨天」，改用「该报道/此文/消息源日期」。
 "P0 详细阅读"仅用于确有深度的来源；若来源只是产品功能/发布介绍页（信息浅），降为 P1 扫读，靠摘要让用户判断，不要为凑深度而过度解读。
 
-## 3. 未入选阅读包的剩余链接
-列出剩余链接（**排除** duplicate_status 为 duplicate_7d 或 duplicate_suppressed 的条目——它们已在 7 天内完成分类，不得重复出现在 §3；仍保留在 links.jsonl）。每条首行标注：新闻日期、优先级、AI 建议池、reading_pack_status、human_status、是否建议人工加入阅读包；非 AIhot 补充来源标注 source_mix_note。随后另起一行给「摘要」（display_summary，verbatim）。剩余链接不写推荐阅读原因/关注方向/分类原因，克制解读。
+## 3. 静音归档层（自动折叠，供检索与周报遗珠扫描）
+列出未入选 Shortlist 的剩余链接（**排除** duplicate_status 为 duplicate_7d 或 duplicate_suppressed 的条目——它们已在 7 天内完成分类，不得重复出现在 §3；仍保留在 links.jsonl）。每条首行标注：新闻日期、优先级、AI 建议池、reading_pack_status、human_status、是否建议人工加入阅读包；非 AIhot 补充来源标注 source_mix_note。随后另起一行给「摘要」（display_summary，verbatim）。静音层不写推荐阅读原因/关注方向/分类原因，克制解读。
 去重/保留说明只出现一次：仅当 duplicate_status 为 material_update / carry_over 且该条 **仍出现在 §3** 时，追加一行「保留/去重说明：<duplicate_status> — <novelty_reason>」。duplicate_7d / duplicate_suppressed 不得出现在 §3，故不写保留说明。
+
+## 4. 运行与审计元信息
+用 `<details>` 折叠块承载报告日期、实际生成时间、恢复方式、模型/Provider、CLI 版本、配置版本、生成代码版本，以及 `ingest_mode=...` 采集状态行（含 `aihot_items`、`arxiv_items`、`github_items`、`grok_x_items`、`excluded_remaining_7d_dup` 等）。
 
 
 质量要求：
@@ -142,4 +150,5 @@ id, date, title, original_url, source_url, source_origin, source_name, source_mi
 - duplicate_7d / duplicate_suppressed 只进 JSONL，不进 §3；§1 披露 excluded_remaining_7d_dup。
 - 阅读包每条必须有 priority_rationale、pool_rationale 与 content_tags（1-2 个）。
 - published_at 披露新闻日期；禁止改写 verbatim 摘要修「今天」。
-- §1 五段标签必须精确使用：行业信号 / 工程信号 / 研究信号 / 工作流信号 / 风险提示。
+- §1 方案 B 三件套标签必须精确使用：今日 3 件最值得知道的事 / 商业化 / GTM 观察 / 值得试或需要警惕的 1–2 个点。
+- §2 Shortlist 硬上限 8–10 条（绝不超过 10 条），GitHub ≤ 2 条、arXiv ≤ 2 篇；常规模型小迭代交给 `state/models/`。

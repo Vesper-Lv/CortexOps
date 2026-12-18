@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Shared helpers for Codex CLI automation runners (weekly / monthly, no prefetch).
+# Shared helpers for AI CLI automation runners (weekly / paper-radar / monthly).
+# v1.1 default engine: Antigravity CLI (`agy`, Gemini 4 Neon) with auto-update disabled.
+# Set AUTOMATION_ENGINE=codex to fall back to legacy Codex CLI if ever needed.
 
 resolve_week_sunday() {
   if [[ -n "${1:-}" ]]; then
@@ -21,6 +23,21 @@ resolve_month_first() {
     return
   fi
   TZ=Asia/Shanghai date +%Y-%m-01
+}
+
+resolve_agy_bin() {
+  local bin="${AGY_BIN:-}"
+  if [[ -n "$bin" ]]; then
+    echo "$bin"
+    return
+  fi
+  if command -v agy >/dev/null 2>&1; then
+    command -v agy
+  elif [[ -x "/opt/homebrew/bin/agy" ]]; then
+    echo "/opt/homebrew/bin/agy"
+  elif [[ -x "${HOME}/.local/bin/agy" ]]; then
+    echo "${HOME}/.local/bin/agy"
+  fi
 }
 
 resolve_codex_bin() {
@@ -89,6 +106,38 @@ print(header + base)
 PY
 }
 
+run_agy_automation() {
+  local agy_bin="$1"
+  local root="$2"
+  local prompt="$3"
+  local log_file="$4"
+  local scope="${5:-local}"
+  local model="${AGY_MODEL:-gemini-4-neon-high}"
+  local settings
+  if [[ "$scope" == "network" ]]; then
+    settings='{"permissions":{"allow":["read_file(*)","write_file(*)","edit_file(*)","run_command(*)","search_web(*)"]}}'
+  else
+    settings='{"permissions":{"allow":["read_file(*)","write_file(*)","edit_file(*)"]}}'
+  fi
+
+  set +e
+  (
+    cd "$root"
+    AGY_CLI_DISABLE_AUTO_UPDATE=true "$agy_bin" \
+      --output-format json \
+      --disable-slash-commands \
+      --no-server \
+      --sandbox \
+      --model "$model" \
+      --settings "$settings" \
+      --print-timeout 900s \
+      --print="$prompt"
+  ) >>"$log_file" 2>&1
+  local code=$?
+  set -e
+  echo "$code"
+}
+
 run_codex_automation() {
   local codex_bin="$1"
   local root="$2"
@@ -104,4 +153,35 @@ run_codex_automation() {
   local code=$?
   set -e
   echo "$code"
+}
+
+run_selected_automation() {
+  local root="$1"
+  local prompt="$2"
+  local log_file="$3"
+  local scope="${4:-local}"
+  local engine="${AUTOMATION_ENGINE:-antigravity}"
+
+  if [[ "$engine" == "codex" ]]; then
+    local codex_bin
+    codex_bin="$(resolve_codex_bin || true)"
+    if [[ -z "$codex_bin" ]]; then
+      log_automation "$log_file" "WARN: codex CLI not found — configure CODEX_BIN or use default AUTOMATION_ENGINE=antigravity"
+      echo "127"
+      return
+    fi
+    log_automation "$log_file" "Launching: ${codex_bin} exec (workspace-write, cwd=${root})"
+    run_codex_automation "$codex_bin" "$root" "$prompt" "$log_file"
+    return
+  fi
+
+  local agy_bin
+  agy_bin="$(resolve_agy_bin || true)"
+  if [[ -z "$agy_bin" ]]; then
+    log_automation "$log_file" "WARN: agy CLI not found — install via 'brew install --cask antigravity-cli' or configure AGY_BIN"
+    echo "127"
+    return
+  fi
+  log_automation "$log_file" "Launching: ${agy_bin} --model ${AGY_MODEL:-gemini-4-neon-high} (scope=${scope}, cwd=${root})"
+  run_agy_automation "$agy_bin" "$root" "$prompt" "$log_file" "$scope"
 }

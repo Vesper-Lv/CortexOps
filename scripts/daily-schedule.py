@@ -17,7 +17,15 @@ LABELS = ("com.cortexops.daily-ai-pm", "com.cortexops.daily-recovery")
 def worker_command(args, mode, now=None):
     command = [str(args.python_bin), str(args.code_root / "scripts/daily-jobs.py"),
                "--data-root", str(args.data_root), "--workbench-root", str(args.workbench_root),
-               "--database", str(args.database), "--codex-bin", str(args.codex_bin)]
+               "--database", str(args.database)]
+    agy_bin = getattr(args, "agy_bin", None)
+    provider = getattr(args, "provider", None)
+    if agy_bin:
+        command += ["--agy-bin", str(agy_bin)]
+    else:
+        command += ["--codex-bin", str(args.codex_bin)]
+    if provider:
+        command += ["--provider", str(provider)]
     if mode == "daily":
         day = (now or datetime.now(timezone.utc)).astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
         return command + ["run", "--date", day]
@@ -30,19 +38,25 @@ def options(args):
     values = []
     for name in ("code_root", "data_root", "workbench_root", "database", "python_bin", "node_bin", "codex_bin"):
         values += ["--" + name.replace("_", "-"), str(getattr(args, name))]
+    if getattr(args, "agy_bin", None):
+        values += ["--agy-bin", str(args.agy_bin)]
+    if getattr(args, "provider", None):
+        values += ["--provider", str(args.provider)]
     return values
 
 
 def build_jobs(args):
     logs = args.data_root / "state/daily/scheduler-logs"
-    search_path = ":".join(dict.fromkeys(str(p) for p in (args.node_bin.parent, args.python_bin.parent,
-                                                       args.codex_bin.parent, Path("/usr/bin"), Path("/bin"),
+    cli_dirs = [args.node_bin.parent, args.python_bin.parent, args.codex_bin.parent]
+    if getattr(args, "agy_bin", None):
+        cli_dirs.append(args.agy_bin.parent)
+    search_path = ":".join(dict.fromkeys(str(p) for p in (*cli_dirs, Path("/usr/bin"), Path("/bin"),
                                                        Path("/usr/sbin"), Path("/sbin"))))
     jobs = []
     for label, mode in zip(LABELS, ("daily", "recovery")):
         job = {"Label": label, "ProgramArguments": [str(args.python_bin), str(args.code_root / "scripts/daily-schedule.py"), mode, *options(args)],
                "WorkingDirectory": str(args.code_root), "RunAtLoad": True,
-               "EnvironmentVariables": {"TZ": "Asia/Shanghai", "PATH": search_path},
+               "EnvironmentVariables": {"TZ": "Asia/Shanghai", "PATH": search_path, "AGY_CLI_DISABLE_AUTO_UPDATE": "true"},
                "StandardOutPath": str(logs / (mode + ".stdout.log")),
                "StandardErrorPath": str(logs / (mode + ".stderr.log"))}
         job.update({"StartCalendarInterval": {"Hour": 9, "Minute": 0}} if mode == "daily" else {"StartInterval": 900})
@@ -146,6 +160,8 @@ def main():
     parser.add_argument("mode", choices=("install", "render", "daily", "recovery"))
     for name in ("code-root", "data-root", "workbench-root", "database", "python-bin", "node-bin", "codex-bin"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--agy-bin", type=Path)
+    parser.add_argument("--provider", choices=("antigravity", "openai"))
     parser.add_argument("--launch-agents", type=Path, default=Path.home() / "Library/LaunchAgents")
     args = parser.parse_args()
     if args.mode == "render":
@@ -153,6 +169,17 @@ def main():
     elif args.mode == "install":
         print(json.dumps(install(args), indent=2))
     else:
+        if args.mode == "daily":
+            optional_sync = args.code_root / "scripts/daily-optional-sync.py"
+            if optional_sync.is_file():
+                day = datetime.now(timezone.utc).astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat()
+                try:
+                    subprocess.run(
+                        [str(args.python_bin), str(optional_sync), "--data-root", str(args.data_root), "--code-root", str(args.code_root), "--date", day],
+                        timeout=300,
+                    )
+                except (OSError, subprocess.SubprocessError) as exc:
+                    print("WARN: optional daily sync skipped: " + str(exc), file=sys.stderr)
         return subprocess.run(worker_command(args, args.mode)).returncode
     return 0
 
