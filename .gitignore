@@ -16,3 +16,4 @@ state/daily/*-ingest-ready.signal
 state/daily/codex-daily-run.log
 state/daily/launchd.stdout.log
 state/daily/launchd.stderr.log
+state/daily/failed-generation/

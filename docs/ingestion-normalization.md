@@ -624,6 +624,10 @@ The daily Markdown report at `state/daily/active/YYYY-MM-DD-report.md` is a view
 this JSONL file. It should not be the primary data source for future automation
 runs.
 
+Daily generation requires a nonblank annotation `reason`. Its `practice_fit`
+values are `high`, `medium`, `low`, and `unknown`. Use `unknown` when suitability
+was unassessed. The merge maps empty or whitespace-only strings to `unknown`.
+
 ### Weekly Report Record
 
 Weekly execution reviews should write the human-readable report to:

@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import stat
 import sys
 import unittest
 from types import SimpleNamespace
@@ -106,6 +107,96 @@ class GenerationTests(unittest.TestCase):
         self.assertFalse((w.daily / "active" / (DATE + "-links.jsonl")).exists())
         self.assertFalse(rt.stage.exists())
         self.assertTrue(list((w.daily / "diagnostics" / DATE).glob("*.json")))
+
+    def test_blank_practice_fit_publishes_unknown(self):
+        rt = FakeRuntime()
+        original = rt.run
+        w = self.instance(runtime=rt)
+        for practice_fit in ("", " \t\n", "unknown", "high", "medium", "low"):
+            with self.subTest(practice_fit=practice_fit):
+                def annotate(args, **kwargs):
+                    result = original(args, **kwargs)
+                    path = rt.stage / "annotations.json"
+                    annotation = json.loads(path.read_bytes())
+                    for row in annotation["items"]:
+                        row["practice_fit"] = practice_fit
+                    sources.write_json(path, annotation)
+                    return result
+                rt.run = annotate
+                w.control("retry", DATE, "report")
+                w.recover(DATE, report_only=True)
+                self.assertEqual(w.load(DATE)["report"]["status"], "published")
+                link = json.loads((w.daily / "active" / (DATE + "-links.jsonl")).read_bytes())
+                self.assertEqual(link["practice_fit"], practice_fit.strip() or "unknown")
+        self.assertFalse((w.daily / "failed-generation").exists())
+
+    def test_invalid_annotations_are_retained_without_replacing_publication(self):
+        rt = FakeRuntime()
+        original = rt.run
+        w = self.instance(runtime=rt)
+        w.recover(DATE, report_only=True)
+        active = w.daily / "active"
+        prior = {path: path.read_bytes() for path in (active / (DATE + "-report.md"), active / (DATE + "-links.jsonl"))}
+        report = w.load(DATE)["report"]
+        diagnostics = w.daily / "diagnostics" / DATE
+        for issue, kind, field in (
+            ("blank reason", "annotation_judgment", "reason"),
+            ("bad practice fit", "annotation_judgment", "practice_fit"),
+            ("missing reason", "annotation_fields", "reason"),
+            ("invalid JSON", "invalid_annotations", "annotations"),
+        ):
+            with self.subTest(issue=issue):
+                def annotate(args, **kwargs):
+                    result = original(args, **kwargs)
+                    path = rt.stage / "annotations.json"
+                    annotation = json.loads(path.read_bytes())
+                    row = annotation["items"][0]
+                    if issue == "blank reason":
+                        row["reason"] = " \t"
+                    elif issue == "bad practice fit":
+                        row["practice_fit"] = "unrecognized"
+                    elif issue == "missing reason":
+                        del row["reason"]
+                    output = b'{"items": [' if issue == "invalid JSON" else json.dumps(annotation).encode()
+                    path.write_bytes(output)
+                    facts_path = rt.stage / "facts.json"
+                    expected.update(facts=facts_path.read_bytes(), annotations=output, canonical_key=row["key"])
+                    facts_path.write_text("modified after staging")
+                    result.stdout += "\nprivate stdout sample"
+                    return result
+
+                expected = {}
+                seen = set(diagnostics.glob("*.json"))
+                rt.run = annotate
+                w.control("retry", DATE, "report")
+                w.recover(DATE, report_only=True)
+                failed = w.load(DATE)["report"]
+                self.assertEqual(failed["status"], "failed")
+                self.assertEqual(failed["error"], "generation failed: " + kind)
+                for key in ("revision", "links_sha256", "report_sha256"):
+                    self.assertEqual(failed[key], report[key])
+                self.assertEqual({path: path.read_bytes() for path in prior}, prior)
+                self.assertFalse(rt.stage.exists())
+                diagnostic_path, = set(diagnostics.glob("*.json")) - seen
+                diagnostic_bytes = diagnostic_path.read_bytes()
+                self.assertNotIn(b"private stdout sample", diagnostic_bytes)
+                diagnostic = json.loads(diagnostic_bytes)
+                self.assertEqual(diagnostic["error_kind"], kind)
+                detail = diagnostic["error_detail"]
+                if issue == "missing reason":
+                    self.assertEqual(detail["missing_fields"], [field])
+                else:
+                    self.assertEqual(detail["field"], field)
+                if issue != "invalid JSON":
+                    self.assertEqual(detail["canonical_key"], expected["canonical_key"])
+                directory = w.daily / "failed-generation" / DATE / diagnostic["attempt_id"]
+                self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
+                self.assertEqual(stat.S_IMODE(diagnostic_path.stat().st_mode), 0o600)
+                for artifact in ("facts", "annotations"):
+                    path = Path(diagnostic["retained_artifacts"][artifact])
+                    self.assertEqual(path, directory / (artifact + ".json"))
+                    self.assertEqual(path.read_bytes(), expected[artifact])
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
     def test_source_mutation_during_generation_cannot_publish(self):
         rt = FakeRuntime()
         real_run = rt.run
