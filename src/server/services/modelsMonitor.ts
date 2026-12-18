@@ -65,15 +65,51 @@ export async function loadModelsMonitorData(dataRoot?: string): Promise<ModelsMo
     const models: ModelRecord[] = rawModels
       .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === "object"))
       .map((m) => {
-        const inUsd = typeof m.input_usd_per_1m === "number" ? m.input_usd_per_1m : typeof m.prompt_usd_per_1m === "number" ? m.prompt_usd_per_1m : null;
-        const outUsd = typeof m.output_usd_per_1m === "number" ? m.output_usd_per_1m : typeof m.completion_usd_per_1m === "number" ? m.completion_usd_per_1m : null;
-        const inCny = typeof m.input_cny_per_1m === "number" ? m.input_cny_per_1m : inUsd != null && fxRate != null ? Number((inUsd * fxRate).toFixed(2)) : null;
-        const outCny = typeof m.output_cny_per_1m === "number" ? m.output_cny_per_1m : outUsd != null && fxRate != null ? Number((outUsd * fxRate).toFixed(2)) : null;
+        const pricing = m.pricing_per_1m && typeof m.pricing_per_1m === "object"
+          ? (m.pricing_per_1m as Record<string, Record<string, unknown> | undefined>)
+          : undefined;
+        const inUsd =
+          typeof pricing?.input?.usd === "number"
+            ? pricing.input.usd
+            : typeof m.input_usd_per_1m === "number"
+              ? m.input_usd_per_1m
+              : typeof m.prompt_usd_per_1m === "number"
+                ? m.prompt_usd_per_1m
+                : null;
+        const outUsd =
+          typeof pricing?.output?.usd === "number"
+            ? pricing.output.usd
+            : typeof m.output_usd_per_1m === "number"
+              ? m.output_usd_per_1m
+              : typeof m.completion_usd_per_1m === "number"
+                ? m.completion_usd_per_1m
+                : null;
+        const inCny =
+          typeof pricing?.input?.cny === "number"
+            ? pricing.input.cny
+            : typeof m.input_cny_per_1m === "number"
+              ? m.input_cny_per_1m
+              : inUsd != null && fxRate != null
+                ? Number((inUsd * fxRate).toFixed(2))
+                : null;
+        const outCny =
+          typeof pricing?.output?.cny === "number"
+            ? pricing.output.cny
+            : typeof m.output_cny_per_1m === "number"
+              ? m.output_cny_per_1m
+              : outUsd != null && fxRate != null
+                ? Number((outUsd * fxRate).toFixed(2))
+                : null;
         return {
           id: String(m.id ?? m.model_id ?? ""),
-          vendor: String(m.vendor ?? m.provider ?? "Unknown"),
+          vendor: String(m.provider_label ?? m.vendor ?? m.provider ?? "Unknown"),
           name: String(m.name ?? m.display_name ?? m.id ?? ""),
-          context_length: typeof m.context_length === "number" ? m.context_length : typeof m.max_input_tokens === "number" ? m.max_input_tokens : null,
+          context_length:
+            typeof m.context_length === "number"
+              ? m.context_length
+              : typeof m.max_input_tokens === "number"
+                ? m.max_input_tokens
+                : null,
           input_usd_per_1m: inUsd,
           output_usd_per_1m: outUsd,
           input_cny_per_1m: inCny,
@@ -85,7 +121,7 @@ export async function loadModelsMonitorData(dataRoot?: string): Promise<ModelsMo
 
     const vendors = [...new Set(models.map((m) => m.vendor))].sort();
     snapshot = {
-      fetched_at: String(raw.fetched_at ?? raw.updated_at ?? ""),
+      fetched_at: String(raw.synced_at ?? raw.fetched_at ?? raw.updated_at ?? ""),
       fx_rate_usd_cny: fxRate,
       fx_source: typeof (raw.fx as Record<string, unknown> | undefined)?.source === "string" ? String((raw.fx as Record<string, unknown>).source) : undefined,
       total_models: models.length,

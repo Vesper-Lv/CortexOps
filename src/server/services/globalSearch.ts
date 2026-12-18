@@ -58,7 +58,7 @@ async function searchPodcasts(dataRoot: string, query: string): Promise<GlobalSe
       const ep = JSON.parse(line) as Record<string, unknown>;
       const title = String(ep.title ?? "");
       const show = String(ep.podcast_name ?? ep.show_name ?? "");
-      const summary = String(ep.summary_zh ?? ep.summary ?? "");
+      const summary = String(ep.summary_overview ?? ep.summary_zh ?? ep.summary ?? "");
       const takeaways = Array.isArray(ep.key_takeaways) ? ep.key_takeaways.map(String).join(" ") : "";
       const haystack = `${title} ${show} ${summary} ${takeaways}`.toLowerCase();
       if (!haystack.includes(q)) continue;

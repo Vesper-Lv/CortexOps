@@ -57,28 +57,34 @@ export async function loadPodcastEpisodes(dataRoot?: string): Promise<PodcastEpi
             }))
             .filter((c) => c.title.length > 0)
         : [];
-      const qa: PodcastQA[] = Array.isArray(row.qa)
-        ? row.qa
-            .filter((q): q is Record<string, unknown> => Boolean(q && typeof q === "object"))
-            .map((q) => ({
-              question: String(q.question ?? q.q ?? ""),
-              answer: String(q.answer ?? q.a ?? "")
-            }))
-            .filter((q) => q.question.length > 0 && q.answer.length > 0)
-        : [];
+      const rawQa = Array.isArray(row.qas) ? row.qas : Array.isArray(row.qa) ? row.qa : [];
+      const qa: PodcastQA[] = rawQa
+        .filter((q): q is Record<string, unknown> => Boolean(q && typeof q === "object"))
+        .map((q) => ({
+          question: String(q.question ?? q.q ?? ""),
+          answer: String(q.answer ?? q.a ?? "")
+        }))
+        .filter((q) => q.question.length > 0 && q.answer.length > 0);
+
+      const durationMinutes =
+        typeof row.duration_minutes === "number"
+          ? row.duration_minutes
+          : typeof row.duration_seconds === "number" && row.duration_seconds > 0
+            ? Math.round(row.duration_seconds / 60)
+            : undefined;
 
       episodes.push({
         id: String(row.episode_id ?? row.id ?? episodes.length),
         podcastName: String(row.podcast_name ?? row.show_name ?? "Podcast"),
-        language: String(row.language ?? row.lang ?? "en"),
+        language: String(row.podcast_language ?? row.language ?? row.lang ?? "en"),
         title: String(row.title ?? "(untitled episode)"),
         publishedAt: String(row.published_at ?? row.publishedAt ?? "").slice(0, 10),
-        podwiseUrl: String(row.podwise_url ?? row.episode_url ?? row.url ?? ""),
-        summaryZh: String(row.summary_zh ?? row.summary ?? ""),
+        podwiseUrl: String(row.original_url ?? row.podwise_url ?? row.episode_url ?? row.url ?? ""),
+        summaryZh: String(row.summary_overview ?? row.summary_zh ?? row.summary ?? ""),
         keyTakeaways: takeaways,
         chapters,
         qa,
-        durationMinutes: typeof row.duration_minutes === "number" ? row.duration_minutes : undefined
+        durationMinutes
       });
     } catch {
       continue;
