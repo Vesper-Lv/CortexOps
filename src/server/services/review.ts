@@ -6,6 +6,25 @@ import { assertValidPool } from "@/shared/poolOptions";
 import { computeStatusOnFinalize } from "@/shared/signalStatus";
 import { validDate } from "@/server/services/dailyRecovery";
 
+export class DailyReadingError extends Error {
+  constructor(
+    readonly code: "invalid_date" | "invalid_scope" | "invalid_membership" | "stale_review",
+    message: string
+  ) {
+    super(message);
+    this.name = "DailyReadingError";
+  }
+}
+
+function validateReadingDate(date: string) {
+  try {
+    validDate(typeof date === "string" ? date : "");
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== "Invalid calendar date") throw error;
+    throw new DailyReadingError("invalid_date", error.message);
+  }
+}
+
 export type DraftState = {
   finalPool: string | null;
   priority: string | null;
@@ -84,7 +103,7 @@ export function extractInitialFromRaw(rawJson: string): {
 function requireScope(signals: Signal[], ids: string[], date?: string) {
   if (date === undefined && signals.length !== ids.length) throw new Error(`signal not found: ${ids.join(", ")}`);
   if (signals.length !== ids.length || signals.some((signal) => date !== undefined && (signal.date !== date || signal.stream !== "daily"))) {
-    throw new Error("Every signal must belong to the target report date");
+    throw new DailyReadingError("invalid_scope", "Every signal must belong to the target report date");
   }
 }
 
@@ -94,7 +113,7 @@ async function reviewTransaction<T>(
   work: (tx: Prisma.TransactionClient, signals: Signal[]) => Promise<T>
 ): Promise<T> {
   const ids = [...new Set(requestedIds)];
-  if (ids.length === 0) throw new Error("Choose at least one reviewed signal");
+  if (ids.length === 0) throw new DailyReadingError("invalid_scope", "Choose at least one reviewed signal");
   requireScope(await prisma.signal.findMany({ where: { id: { in: ids } } }), ids, date);
   return prisma.$transaction(async (tx) => {
     // Acquire SQLite's write lock before reading mutable state. Concurrent retries
@@ -141,8 +160,10 @@ export async function setDailyReadingMembership(
   signalIds: string[],
   desiredState: "selected" | "not_selected"
 ): Promise<void> {
-  validDate(typeof date === "string" ? date : "");
-  if (desiredState !== "selected" && desiredState !== "not_selected") throw new Error("Invalid reading membership");
+  validateReadingDate(date);
+  if (desiredState !== "selected" && desiredState !== "not_selected") {
+    throw new DailyReadingError("invalid_membership", "Invalid reading membership");
+  }
   await reviewTransaction(signalIds, date, async (tx, signals) => {
     for (const signal of signals) {
       await writeDraft(tx, signal, { type: "set_reading_pack", selected: desiredState === "selected" });
@@ -184,13 +205,15 @@ export async function finalizeReviewedSignals(
   signalIds: string[],
   expectedVersions?: Record<string, string>
 ): Promise<number> {
-  validDate(typeof date === "string" ? date : "");
+  validateReadingDate(date);
   return reviewTransaction(signalIds, date, async (tx, signals) => {
     const changedSinceReview = expectedVersions && signals.some((signal) =>
       (signal.humanStatus ?? "pending") === "pending"
       && expectedVersions[signal.id] !== signal.updatedAt.toISOString()
     );
-    if (changedSinceReview) throw new Error("条目已更新，请刷新并重新审阅本次确认范围。");
+    if (changedSinceReview) {
+      throw new DailyReadingError("stale_review", "条目已更新，请刷新并重新审阅本次确认范围。");
+    }
     let confirmed = 0;
     for (const signal of signals) {
       if (await finalizeInTransaction(tx, signal)) confirmed += 1;

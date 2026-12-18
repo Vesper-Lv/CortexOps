@@ -3,6 +3,7 @@ import { BookOpen, CheckCircle2, ListChecks } from "lucide-react";
 import { WorkbenchPage } from "@/components/layout/workbench-page";
 import { ActiveTasksStrip } from "@/components/dashboard/active-tasks-strip";
 import { FivePartSummary } from "@/components/dashboard/five-part-summary";
+import { LegacyPractice } from "@/components/dashboard/legacy-practice";
 import { PracticePicker } from "@/components/dashboard/practice-picker";
 import { DailyReadingWorkflow } from "@/components/dashboard/daily-reading-workflow";
 import { getDailyPractice } from "@/server/services/dailyPractice";
@@ -78,7 +79,10 @@ export default async function TodayPage({ searchParams }: PageProps) {
 
       <div>
         <h3 className="mb-3 text-xl font-semibold text-foreground">工程练习</h3>
-        <PracticePicker key={date} date={date} practice={practice} />
+        {practice.legacy ? <LegacyPractice practice={practice.legacy} />
+          : practice.available || practice.entry?.decision.status === "confirmed"
+            ? <PracticePicker key={date} date={date} practice={practice} />
+            : <p className="text-sm text-muted-foreground">未找到这一天的日报或分拣记录。</p>}
       </div>
 
       <DailyReadingWorkflow key={date} date={date} items={view.readingPack} remaining={remaining} />

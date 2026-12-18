@@ -5,6 +5,8 @@ import { rankEngineeringPracticeItems } from "@/server/services/poolRanking";
 
 const date = "2001-07-04";
 let runId = "";
+const goal = "复现最小场景并记录结果";
+const practiceJson = (fields = {}) => JSON.stringify({ practice_suggestion: goal, ...fields });
 
 beforeEach(async () => {
   if (process.env.DATABASE_URL !== "file:/private/tmp/cortexops-dashboard-baseline.db") throw new Error("Isolated temporary database required");
@@ -27,29 +29,28 @@ afterEach(async () => {
 function candidate(name: string, overrides: Partial<Prisma.CandidateUncheckedCreateInput> = {}) {
   return prisma.candidate.create({ data: {
     title: name, recordKey: `ranking:${runId}:${name}`, poolName: "engineering",
-    date, practiceFit: "high", rawJson: "{}", reason: "复现最小场景并记录结果",
+    date, practiceFit: "high", rawJson: practiceJson(), reason: "作为知识补缺或趋势观察项保留。",
     originalUrl: "https://github.com/workbench/demo", sourceFile: "ranking.jsonl", sourceLine: 1, importRunId: runId,
     ...overrides
   } });
 }
 
 it("ranks high and medium engineering aliases and leaves slots empty when the other items are ineligible", async () => {
-  const high = await candidate("high", { poolName: "demo-replication", rawJson: '{"decision_confidence":0.9,"display_summary":"来源事实"}' });
+  const high = await candidate("high", { poolName: "demo-replication", rawJson: practiceJson({ decision_confidence: 0.9, display_summary: "来源事实" }) });
   const medium = await candidate("medium", { poolName: "product", finalPool: "engineering_learning", practiceFit: "medium" });
   await candidate("paper", { originalUrl: "https://arxiv.org/abs/1234" });
-  await candidate("paper metadata", { rawJson: '{"source_type":"paper"}' });
+  await candidate("paper metadata", { rawJson: practiceJson({ source_type: "paper" }) });
   await candidate("low", { practiceFit: "low" });
-  await candidate("without suggestion", { reason: null });
 
   const ranked = await rankEngineeringPracticeItems(date);
   expect(ranked.map(({ id }) => id)).toEqual([high.id, medium.id]);
-  expect(ranked[0]).toMatchObject({ suggestion: high.reason, summary: "来源事实", sourceDate: date });
+  expect(ranked[0]).toMatchObject({ suggestion: goal, summary: "来源事实", sourceDate: date });
   expect(ranked[0]?.rationale).toContain("练习适配度高");
 });
 
 it("uses the report date for freshness and excludes later capture or publication dates in Shanghai", async () => {
-  const older = await candidate("older", { date: "2001-06-01", rawJson: '{"decision_confidence":0.9}' });
-  const recent = await candidate("recent", { rawJson: '{"decision_confidence":0.5}' });
+  const older = await candidate("older", { date: "2001-06-01", rawJson: practiceJson({ decision_confidence: 0.9 }) });
+  const recent = await candidate("recent", { rawJson: practiceJson({ decision_confidence: 0.5 }) });
   await candidate("future capture", { date: "2001-07-05" });
   await candidate("future publication", { publishedAt: "2001-07-04T16:00:00Z" });
   await candidate("undated", { date: null });
@@ -65,7 +66,7 @@ it("honors archive, drop, reject and completed work while retaining active task 
   const done = await candidate("done task");
   await prisma.task.create({ data: { title: done.title!, linkedCandidateId: done.id, status: "done" } });
   const signal = await prisma.signal.create({ data: {
-    recordKey: `test:done:${runId}`, stream: "daily", date, rawJson: "{}", sourceFile: "test", sourceLine: 1, importRunId: runId
+    recordKey: `test:done:${runId}`, stream: "daily", date, rawJson: practiceJson(), sourceFile: "test", sourceLine: 1, importRunId: runId
   } });
   await candidate("done through signal", { recordKey: `signal-sync:${signal.recordKey}` });
   await prisma.task.create({ data: { title: "completed source task", linkedSignalId: signal.id, status: "done" } });

@@ -80,14 +80,16 @@ describe("date-bound reading drafts and reviewed scope", () => {
     const otherStream = await signal("public-other-stream");
     await prisma.signal.update({ where: { id: otherStream.id }, data: { stream: "memory" } });
     const versions = Object.fromEntries([local, otherDate, otherStream].map((row) => [row.id, row.updatedAt.toISOString()]));
+    const dateError = { ok: false, code: "invalid_date", message: "Invalid calendar date" };
+    const scopeError = { ok: false, code: "invalid_scope", message: "Every signal must belong to the target report date" };
     for (const invalidDate of ["", undefined as unknown as string, "2099-02-30"]) {
-      await expect(setDailyReadingMembershipAction(invalidDate, [local.id], "selected")).rejects.toThrow(/Invalid calendar date/);
-      await expect(confirmReviewedReadingAction(invalidDate, [local.id], { [local.id]: versions[local.id] })).rejects.toThrow(/Invalid calendar date/);
+      await expect(setDailyReadingMembershipAction(invalidDate, [local.id], "selected")).resolves.toEqual(dateError);
+      await expect(confirmReviewedReadingAction(invalidDate, [local.id], { [local.id]: versions[local.id] })).resolves.toEqual(dateError);
     }
     for (const foreign of [otherDate, otherStream]) {
       const scope = [local.id, foreign.id];
-      await expect(setDailyReadingMembershipAction(date, scope, "selected")).rejects.toThrow(/belong/);
-      await expect(confirmReviewedReadingAction(date, scope, { [local.id]: versions[local.id], [foreign.id]: versions[foreign.id] })).rejects.toThrow(/belong/);
+      await expect(setDailyReadingMembershipAction(date, scope, "selected")).resolves.toEqual(scopeError);
+      await expect(confirmReviewedReadingAction(date, scope, { [local.id]: versions[local.id], [foreign.id]: versions[foreign.id] })).resolves.toEqual(scopeError);
     }
     expect(await prisma.auditLog.count({ where: { entityId: { in: ids } } })).toBe(0);
     await draftSignalEdit(otherStream.id, { type: "set_reading_pack", selected: true });
@@ -129,7 +131,9 @@ describe("date-bound reading drafts and reviewed scope", () => {
     const second = await signal("snapshot-second");
     const staleVersions = { [first.id]: first.updatedAt.toISOString(), [second.id]: second.updatedAt.toISOString() };
     await setDailyReadingMembership(date, [second.id], "selected");
-    await expect(confirmReviewedReadingAction(date, [first.id, second.id], staleVersions)).rejects.toThrow(/重新审阅/);
+    await expect(confirmReviewedReadingAction(date, [first.id, second.id], staleVersions)).resolves.toEqual({
+      ok: false, code: "stale_review", message: "条目已更新，请刷新并重新审阅本次确认范围。"
+    });
     expect(await prisma.auditLog.count({ where: { entityId: { in: ids }, action: "finalize" } })).toBe(0);
     const refreshed = await prisma.signal.findMany({ where: { id: { in: ids } } });
     const versions = Object.fromEntries(refreshed.map((row) => [row.id, row.updatedAt.toISOString()]));
@@ -168,7 +172,7 @@ describe("date-bound reading drafts and reviewed scope", () => {
       });
       await expect(confirmReviewedReadingAction(date, [row.id], {
         [row.id]: pending.updatedAt.toISOString()
-      })).rejects.toThrow(/重新审阅/);
+      })).resolves.toEqual({ ok: false, code: "stale_review", message: "条目已更新，请刷新并重新审阅本次确认范围。" });
 
       await watchCandidate(candidate.id);
       const watched = await read();

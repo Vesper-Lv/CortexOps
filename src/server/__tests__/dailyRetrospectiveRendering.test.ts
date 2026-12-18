@@ -1,10 +1,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ signals: vi.fn(), tasks: vi.fn(), report: vi.fn(), data: vi.fn(), usage: vi.fn() }));
+const mocks = vi.hoisted(() => ({ signals: vi.fn(), tasks: vi.fn(), report: vi.fn(), data: vi.fn(), usage: vi.fn(), legacy: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/server/actions/retrospectiveActions", () => ({ recordReportUsage: vi.fn(), confirmHistoricalSignal: vi.fn(), createHistoricalTask: vi.fn(), completeHistoricalTask: vi.fn() }));
-vi.mock("@/server/db", () => ({ prisma: { signal: { findMany: mocks.signals }, task: { findMany: mocks.tasks } } }));
+vi.mock("@/server/db", () => ({ prisma: { signal: { findMany: mocks.signals } } }));
+vi.mock("@/server/services/tasks", () => ({ listReportTasks: mocks.tasks }));
+vi.mock("@/server/services/dailyPractice", () => ({ getLegacyDailyPractice: mocks.legacy }));
 vi.mock("@/server/services/reports", () => ({ getDailyReportDetail: mocks.report }));
 vi.mock("@/server/services/dailyView", () => ({ getDailyPageData: mocks.data }));
 vi.mock("@/server/services/dailyRecovery", () => ({ validDate: vi.fn(), readUsageEvents: mocks.usage }));
@@ -49,3 +51,18 @@ it.each([{ practices: [] }, { practices: [{ index: 0, title: "历史练习", bod
     expect(html).not.toContain("今日练习暂无结构化内容");
   }
 );
+
+it("shows the historical confirmation and marker-linked task in Library", async () => {
+  mocks.report.mockResolvedValue({ kind: "daily", fivePart: [], practices: [], sourceFile: "history.md" });
+  mocks.data.mockResolvedValue({ view: { readingPack: [] } });
+  mocks.usage.mockResolvedValue([]);
+  mocks.tasks.mockResolvedValue([]);
+  mocks.signals.mockResolvedValue([]);
+  mocks.legacy.mockResolvedValue({
+    title: "已存旧练习", suggestion: "保留的任务目标", taskId: "historical-task", taskTitle: "历史任务"
+  });
+  const html = renderToStaticMarkup(await DailyReportDetailPage({ params: Promise.resolve({ date: "2026-11-30" }) }));
+  expect(html).toContain("历史练习已确认");
+  expect(html).toContain("保留的任务目标");
+  expect(html).toContain('href="/dashboard/tasks#task-historical-task"');
+});

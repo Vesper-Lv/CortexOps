@@ -1,8 +1,11 @@
 export type SignalRawFields = {
   displaySummary?: string;
+  discoverySummary?: string;
+  nextProofAction?: string;
   date?: string;
   publishedAt?: string;
   practiceFit?: string;
+  practiceSuggestion?: string;
   sourceType?: string;
   decisionConfidence?: number;
   aiPriority?: string;
@@ -49,6 +52,8 @@ export function parseSignalRaw(rawJson: string): SignalRawFields {
     date: str(obj.date),
     publishedAt: str(obj.published_at),
     practiceFit: str(obj.practice_fit),
+    practiceSuggestion: str(obj.practice_suggestion),
+    nextProofAction: str(obj.next_proof_action),
     sourceType: str(obj.source_type),
     decisionConfidence: typeof confidence === "number" && confidence >= 0 && confidence <= 1 ? confidence : undefined,
     aiPriority: str(obj.priority),
@@ -62,6 +67,7 @@ export function parseSignalRaw(rawJson: string): SignalRawFields {
     historicalLimitation: str(verification.historical_limitation),
     exclusionReason: str(obj.exclusion_reason) ?? str(obj.reason),
     displaySummary: str(obj.display_summary),
+    discoverySummary: str(obj.discovery_summary),
     readReason: str(obj.read_reason),
     focusDirection: str(obj.focus_direction),
     knownFacts: str(obj.known_facts),

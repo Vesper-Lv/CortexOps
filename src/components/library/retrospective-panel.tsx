@@ -15,7 +15,7 @@ export function RetrospectivePanel({ date, signals, tasks, read }: { date: strin
   const [busy, setBusy] = useState(false);
   const router = useRouter();
   useEffect(() => { recordReportUsage(date, "view").catch(() => setMessage("查看行为未能保存，可刷新重试。")); }, [date]);
-  async function perform(action: () => Promise<void>) {
+  async function perform(action: () => Promise<unknown>) {
     setBusy(true);
     try { await action(); setMessage("已保存，按本次实际操作时间记录。"); router.refresh(); }
     catch (e) { setMessage(e instanceof Error ? e.message : "保存失败"); }

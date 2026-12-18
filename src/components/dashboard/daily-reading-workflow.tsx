@@ -7,6 +7,8 @@ import { RemainingLinks } from "./remaining-links";
 import { confirmReviewedReadingAction, setDailyReadingMembershipAction } from "@/server/actions/reviewActions";
 import type { SignalView } from "@/server/services/dailyView";
 
+const shanghaiDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" });
+
 export function DailyReadingWorkflow({ date, items, remaining }: { date: string; items: SignalView[]; remaining: SignalView[] }) {
   const [reviewedVersions, setReviewedVersions] = useState<Map<string, string>>(new Map());
   const [refreshing, startTransition] = useTransition();
@@ -34,12 +36,16 @@ export function DailyReadingWorkflow({ date, items, remaining }: { date: string;
     setError("");
     setSaving(true);
     try {
-      await setDailyReadingMembershipAction(date, [id], state);
+      const result = await setDailyReadingMembershipAction(date, [id], state);
+      if (!result.ok) {
+        setError(result.message);
+        return;
+      }
       setReviewed(id, undefined);
       setMessage("阅读选择草稿已保存。请审阅更新后的条目，再勾选确认。");
       startTransition(() => router.refresh());
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "草稿保存失败，请重试。");
+    } catch {
+      setError("草稿保存失败，请重试。");
     } finally {
       setSaving(false);
     }
@@ -51,12 +57,16 @@ export function DailyReadingWorkflow({ date, items, remaining }: { date: string;
     setError("");
     setSaving(true);
     try {
-      const { confirmed } = await confirmReviewedReadingAction(date, ids, versions);
+      const result = await confirmReviewedReadingAction(date, ids, versions);
+      if (!result.ok) {
+        setError(result.message);
+        return;
+      }
       setReviewedVersions(new Map());
-      setMessage(`已确认 ${confirmed} 条决定，按当前提交时间记录。`);
+      setMessage(`已确认 ${result.confirmed} 条决定，按当前提交时间记录。`);
       startTransition(() => router.refresh());
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "确认失败，请重试。");
+    } catch {
+      setError("确认失败，请重试。");
     } finally {
       setSaving(false);
     }
@@ -70,6 +80,11 @@ export function DailyReadingWorkflow({ date, items, remaining }: { date: string;
           <h3 className="text-xl font-semibold text-foreground">今日 30 分钟阅读包 · 当前 {items.length} 条</h3>
           <a href="#daily-reading-adjustments" className="text-sm font-medium text-primary underline">添加或调整阅读条目</a>
         </div>
+        {date < shanghaiDate.format(new Date()) && (
+          <p className="mb-3 text-sm text-muted-foreground">
+            正在审阅历史内容，内容日期为 <time dateTime={date}>{date}</time>。本次审阅在当前进行，确认按实际提交时间记录。
+          </p>
+        )}
         {items.length > 0 ? <ReadingPack items={items} controls={controls} /> : (
           <p className="rounded-md border border-dashed border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
             今日阅读包为空。可在下方当日完整清单中选择条目，查看证据后加入草稿。

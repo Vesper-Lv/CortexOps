@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { candidateSignalKey } from "@/server/services/poolRanking";
+import { findLegacySourceTasks, groupSourceCandidates, resolveCandidateSourceGroups, sourceBlocksPractice } from "@/server/services/candidateSignal";
 import { prisma } from "@/server/db";
 import { getLatestDailyDate } from "@/server/services/dailyView";
 import type { TaskItem } from "@/shared/tasks";
@@ -48,9 +48,34 @@ function assertPromotable(input: {
   }
 }
 
+function assertSourcePromotable(
+  source: Parameters<typeof sourceBlocksPractice>[0],
+  siblings: Parameters<typeof sourceBlocksPractice>[0][] = []
+) {
+  if (sourceBlocksPractice(source) || siblings.some(sourceBlocksPractice)) {
+    throw new Error("cannot convert archived or dropped source to task");
+  }
+}
+
 export async function listTasks(): Promise<TaskItem[]> {
   const rows = await prisma.task.findMany({ orderBy: { createdAt: "desc" } });
   return rows.map(mapTask);
+}
+
+export async function listReportTasks(date: string, taskId?: string) {
+  const signals = await prisma.signal.findMany({ where: { stream: "daily", date } });
+  const groups = await groupSourceCandidates(prisma, signals);
+  return prisma.task.findMany({
+    where: {
+      id: taskId,
+      OR: [
+        { linkedReportId: date },
+        { linkedSignalId: { in: signals.map(({ id }) => id) } },
+        { linkedSignalId: null, linkedCandidateId: { in: [...groups.values()].flatMap((rows) => rows.map(({ id }) => id)) } }
+      ]
+    },
+    select: { id: true, title: true, status: true }
+  });
 }
 
 export async function listActiveTasks(): Promise<TaskItem[]> {
@@ -161,6 +186,10 @@ export async function promoteSignalToTask(signalId: string): Promise<string> {
 
     const existing = await tx.task.findFirst({ where: { linkedSignalId: signal.id } });
     if (existing) return existing.id;
+    const groups = await groupSourceCandidates(tx, [signal]);
+    const [legacy] = await findLegacySourceTasks(tx, groups);
+    if (legacy) return legacy.task.id;
+    assertSourcePromotable(signal, groups.get(signal.id));
 
     const report = signal.date
       ? await tx.dailyReport.findUnique({ where: { date: signal.date }, select: { date: true } })
@@ -197,7 +226,7 @@ export async function promoteCandidateToTask(candidateId: string): Promise<strin
 }
 
 export async function promoteCandidateInTransaction(
-  tx: Prisma.TransactionClient, candidateId: string, practiceDate?: string
+  tx: Prisma.TransactionClient, candidateId: string, practice?: { date: string; description: string }
 ): Promise<string> {
   const candidate = await tx.candidate.findUnique({ where: { id: candidateId } });
   if (!candidate) throw new Error("candidate not found");
@@ -205,28 +234,28 @@ export async function promoteCandidateInTransaction(
 
   const orderBy = [{ createdAt: "asc" }, { id: "asc" }] satisfies Prisma.TaskOrderByWithRelationInput[];
   const existingByCandidate = await tx.task.findFirst({ where: { linkedCandidateId: candidate.id }, orderBy });
-  if (existingByCandidate) return existingByCandidate.id;
-
-  const signalKey = candidateSignalKey(candidate.recordKey);
-  const signal = signalKey ? await tx.signal.findUnique({ where: { recordKey: signalKey } }) : null;
+  const { signals, groups } = await resolveCandidateSourceGroups(tx, [candidate]);
+  const signal = signals.get(candidate.id);
   const linkedSignalId = signal?.id ?? null;
-  if (linkedSignalId) {
-    const existingBySignal = await tx.task.findFirst({ where: { linkedSignalId }, orderBy });
-    if (existingBySignal) return existingBySignal.id;
-  }
+  const existing = existingByCandidate ?? (linkedSignalId
+    ? await tx.task.findFirst({ where: { linkedSignalId }, orderBy })
+    : null) ?? (signal ? (await findLegacySourceTasks(tx, groups))[0]?.task : undefined);
+  if (existing) return existing.id;
 
-  const sourceReport = !practiceDate && candidate.date
+  assertSourcePromotable(candidate, signal ? [signal, ...(groups.get(signal.id) ?? [])] : []);
+
+  const sourceReport = !practice && candidate.date
     ? await tx.dailyReport.findUnique({ where: { date: candidate.date }, select: { date: true } })
     : null;
   const created = await tx.task.create({
     data: {
       title: candidate.title ?? "(untitled)",
-      description: candidate.reason,
-      origin: practiceDate ? "practice" : "signal",
+      description: practice?.description ?? candidate.reason,
+      origin: practice ? "practice" : "signal",
       linkedSignalId,
       linkedCandidateId: candidate.id,
-      linkedReportId: practiceDate ?? sourceReport?.date ?? null,
-      status: practiceDate ? "today" : "inbox",
+      linkedReportId: practice?.date ?? sourceReport?.date ?? null,
+      status: practice ? "today" : "inbox",
       priority: candidate.priority
     }
   });

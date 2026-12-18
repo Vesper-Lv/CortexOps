@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/server/db";
 import { appendUsageEvent, validDate } from "@/server/services/dailyRecovery";
 import { draftSignalEdit, finalizeSignal } from "@/server/services/review";
-import { promoteSignalToTask, updateTaskStatus } from "@/server/services/tasks";
+import { listReportTasks, promoteSignalToTask, updateTaskStatus } from "@/server/services/tasks";
 
 async function requireReport(date: string) {
   validDate(date);
@@ -29,15 +29,16 @@ export async function createHistoricalTask(date: string, id: string) {
   await requireReport(date);
   const signal = await prisma.signal.findUnique({ where: { id } });
   if (!signal || signal.stream !== "daily" || signal.date !== date) throw new Error("Signal does not belong to report");
-  await promoteSignalToTask(id);
+  const taskId = await promoteSignalToTask(id);
   revalidatePath(`/library/reports/${date}`);
   revalidatePath("/dashboard/tasks");
+  return taskId;
 }
 export async function completeHistoricalTask(date: string, id: string) {
   await requireReport(date);
-  const task = await prisma.task.findUnique({ where: { id } });
-  const signal = task?.linkedSignalId ? await prisma.signal.findUnique({ where: { id: task.linkedSignalId } }) : null;
-  if (!task || (task.linkedReportId !== date && signal?.date !== date)) throw new Error("Task does not belong to report");
+  if (typeof id !== "string" || !id) throw new Error("Task does not belong to report");
+  const [task] = await listReportTasks(date, id);
+  if (!task) throw new Error("Task does not belong to report");
   if (task.status !== "done") await updateTaskStatus(id, "done");
   revalidatePath(`/library/reports/${date}`);
   revalidatePath("/settings/system-health");

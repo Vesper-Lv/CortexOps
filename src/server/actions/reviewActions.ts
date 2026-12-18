@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import {
+  DailyReadingError,
   draftSignalEdit,
   finalizeAllPending,
   finalizeSignal,
@@ -37,9 +38,15 @@ export async function setDailyReadingMembershipAction(
   signalIds: string[],
   desiredState: "selected" | "not_selected"
 ) {
-  await setDailyReadingMembership(date, signalIds, desiredState);
+  try {
+    await setDailyReadingMembership(date, signalIds, desiredState);
+  } catch (error) {
+    if (!(error instanceof DailyReadingError)) throw error;
+    return { ok: false, code: error.code, message: error.message } as const;
+  }
   revalidateInboxPaths();
   revalidatePath(`/library/reports/${date}`);
+  return { ok: true } as const;
 }
 
 export async function confirmReviewedReadingAction(
@@ -56,11 +63,17 @@ export async function confirmReviewedReadingAction(
       return typeof version !== "string" || !Number.isFinite(Date.parse(version))
         || new Date(version).toISOString() !== version;
     })) {
-    throw new Error("请重新审阅所有待确认条目。");
+    return { ok: false, code: "stale_review", message: "请重新审阅所有待确认条目。" } as const;
   }
-  const confirmed = await finalizeReviewedSignals(date, signalIds, expectedVersions);
+  let confirmed: number;
+  try {
+    confirmed = await finalizeReviewedSignals(date, signalIds, expectedVersions);
+  } catch (error) {
+    if (!(error instanceof DailyReadingError)) throw error;
+    return { ok: false, code: error.code, message: error.message } as const;
+  }
   revalidateInboxPaths();
   revalidatePath(`/library/reports/${date}`);
   revalidatePath("/settings/system-health");
-  return { confirmed };
+  return { ok: true, confirmed } as const;
 }

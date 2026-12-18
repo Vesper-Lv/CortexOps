@@ -1,10 +1,13 @@
 import Link from "next/link";
 import type { Route } from "next";
 import { FivePartSummary } from "@/components/dashboard/five-part-summary";
+import { LegacyPractice } from "@/components/dashboard/legacy-practice";
+import { getLegacyDailyPractice } from "@/server/services/dailyPractice";
 import { ReadingPack } from "@/components/dashboard/reading-pack";
 import { getDailyPageData } from "@/server/services/dailyView";
 import { getDailyReportDetail } from "@/server/services/reports";
 import type { PracticeOption } from "@/server/importers/dailyReportParser";
+import { listReportTasks } from "@/server/services/tasks";
 import { prisma } from "@/server/db";
 import { readUsageEvents, validDate } from "@/server/services/dailyRecovery";
 import { RetrospectivePanel } from "@/components/library/retrospective-panel";
@@ -33,9 +36,10 @@ function ReadOnlyPractices({ practices }: { practices: PracticeOption[] }) {
 export default async function DailyReportDetailPage({ params }: PageProps) {
   const { date } = await params;
   validDate(date);
-  const [report, pageData] = await Promise.all([
+  const [report, pageData, legacyPractice] = await Promise.all([
     getDailyReportDetail(date),
-    getDailyPageData(date)
+    getDailyPageData(date),
+    getLegacyDailyPractice(date)
   ]);
 
   const hasReport = report?.kind === "daily";
@@ -57,13 +61,14 @@ export default async function DailyReportDetailPage({ params }: PageProps) {
       historicalLimitation: raw.historicalLimitation
     };
   }) : [];
-  const tasks = hasReport ? await prisma.task.findMany({ where: { OR: [{ linkedReportId: date }, { linkedSignalId: { in: signals.map((s) => s.id) } }] }, select: { id: true, title: true, status: true } }) : [];
+  const tasks = hasReport ? await listReportTasks(date) : [];
   const read = hasReport && (await readUsageEvents(process.cwd())).some((e) => e.report_date === date && e.action === "read");
   const readingPack = pageData?.view.readingPack ?? [];
   const fivePart = hasReport ? report.fivePart : [];
-  const practices = hasReport ? report.practices : [];
+  const practices = hasReport ? report.practices.filter(({ index }) => index !== legacyPractice?.index) : [];
   const hasAnything =
     hasReport ||
+    legacyPractice ||
     readingPack.length > 0 ||
     fivePart.some((s) => s.content.trim().length > 0);
 
@@ -101,9 +106,10 @@ export default async function DailyReportDetailPage({ params }: PageProps) {
 
       {hasReport && <RetrospectivePanel date={date} signals={signals} tasks={tasks} read={read} />}
 
-      {practices.length > 0 && <div>
+      {(legacyPractice || practices.length > 0) && <div>
         <h3 className="mb-3 text-xl font-semibold text-foreground">练习（只读）</h3>
-        <ReadOnlyPractices practices={practices} />
+        {legacyPractice && <LegacyPractice practice={legacyPractice} />}
+        {practices.length > 0 && <ReadOnlyPractices practices={practices} />}
       </div>}
 
       <div>
