@@ -1,0 +1,123 @@
+# CortexOps Model Monitor config (OpenRouter + LiteLLM, dual USD/CNY pricing)
+# Output lives under state/models/ (independent of daily 8-10 shortlist).
+
+[sources]
+openrouter_models_url = "https://openrouter.ai/api/v1/models"
+litellm_prices_url = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
+fx_rate_url = "https://open.er-api.com/v6/latest/USD"
+fallback_usd_cny = 7.25
+
+[diff]
+# Highlight price drops >= 20% and significant context upgrades >= 1.5x
+price_drop_threshold_pct = 20.0
+context_upgrade_ratio = 1.5
+changelog_keep_days = 90
+
+# 11 core model providers (Mistral excluded; Kimi/Moonshot, Seed, MiniMax included)
+[[providers]]
+key = "openai"
+label = "OpenAI"
+openrouter_prefixes = ["openai/"]
+litellm_providers = ["openai"]
+litellm_prefixes = ["gpt-", "o1", "o3", "o4", "chatgpt-"]
+
+[[providers]]
+key = "anthropic"
+label = "Anthropic"
+openrouter_prefixes = ["anthropic/"]
+litellm_providers = ["anthropic"]
+litellm_prefixes = ["claude-"]
+
+[[providers]]
+key = "google"
+label = "Google"
+openrouter_prefixes = ["google/"]
+litellm_providers = ["gemini", "vertex_ai-language-models", "google"]
+litellm_prefixes = ["gemini-"]
+
+[[providers]]
+key = "xai"
+label = "xAI"
+openrouter_prefixes = ["x-ai/"]
+litellm_providers = ["xai"]
+litellm_prefixes = ["grok-"]
+
+[[providers]]
+key = "deepseek"
+label = "DeepSeek"
+openrouter_prefixes = ["deepseek/"]
+litellm_providers = ["deepseek"]
+litellm_prefixes = ["deepseek-"]
+
+[[providers]]
+key = "qwen"
+label = "Qwen"
+openrouter_prefixes = ["qwen/"]
+litellm_providers = ["dashscope", "qwen"]
+litellm_prefixes = ["qwen"]
+
+[[providers]]
+key = "meta"
+label = "Meta"
+openrouter_prefixes = ["meta-llama/"]
+litellm_providers = ["meta_llama"]
+litellm_prefixes = ["llama-3", "llama-4"]
+
+[[providers]]
+key = "zhipu"
+label = "Zhipu (GLM)"
+openrouter_prefixes = ["z-ai/", "thudm/"]
+litellm_providers = ["zai", "zhipu", "zhipuai"]
+litellm_prefixes = ["glm-"]
+
+[[providers]]
+key = "moonshot"
+label = "Moonshot (Kimi)"
+openrouter_prefixes = ["moonshotai/"]
+litellm_providers = ["moonshot"]
+litellm_prefixes = ["kimi-", "moonshot-"]
+
+[[providers]]
+key = "seed"
+label = "ByteDance Seed (Doubao)"
+openrouter_prefixes = ["bytedance-seed/", "bytedance/"]
+litellm_providers = ["volcengine", "bytedance"]
+litellm_prefixes = ["doubao-", "seed-"]
+
+[[providers]]
+key = "minimax"
+label = "MiniMax"
+openrouter_prefixes = ["minimax/"]
+litellm_providers = ["minimax"]
+litellm_prefixes = ["minimax-", "abab"]
+
+# External benchmark & domestic pricing quick links for Web Tools > Models page
+[[quick_links]]
+label = "Artificial Analysis 帕累托图"
+url = "https://artificialanalysis.ai/"
+category = "benchmark"
+
+[[quick_links]]
+label = "LMArena 盲测榜"
+url = "https://lmarena.ai/"
+category = "benchmark"
+
+[[quick_links]]
+label = "OpenRouter 真实调用排行"
+url = "https://openrouter.ai/rankings"
+category = "adoption"
+
+[[quick_links]]
+label = "硅基流动模型广场"
+url = "https://cloud.siliconflow.cn/models"
+category = "domestic_pricing"
+
+[[quick_links]]
+label = "阿里云百炼"
+url = "https://bailian.console.aliyun.com/"
+category = "domestic_pricing"
+
+[[quick_links]]
+label = "火山方舟 (Seed)"
+url = "https://console.volcengine.com/ark"
+category = "domestic_pricing"
