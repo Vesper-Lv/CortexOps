@@ -2,13 +2,15 @@
 
 ## 当前状态
 
-2026-12-16 已完成首版14天日报与导入，覆盖629条日期关联记录。随后完整性复核发现80条AIhot标题和链接因摘要缺失被过滤，Dashboard还缺少阅读调整与工程练习主流程。本轮修复保留有效raw，补充原文证据和元数据，再逐日发布新版。当前证据新版完成6天，剩余8天等待新CLI版本确认，最终逐日清单以最新验收文件为准。
+2026-12-18用户确认本轮代码与测试Freeze，并结束新CLI版本审批。2026-12-06至12-13的新版日报生成与Web导入从本轮范围中撤销。11月30日至12月13日全部14条历史job已通过pause控制冻结，现有raw与evidence文件保留。未来重新启动该历史范围须有新的用户指令。
 
-证据盘点已覆盖709条日期关联记录。68条摘要从已验证快照恢复，12条仍待补全。原文复核为682条可读取、6条跳转受限、21条内容不可用，已导入日期在Web展示相应状态，剩余8天随新版导入继续补齐。原文可读取说明实际补核时取得可提取正文，AI仍须核对内容相关性。
+冻结实现基线为后端d04133a、前端2536696，分别通过139项和190项测试。类型检查、改动文件eslint、正式webpack构建和聚焦逻辑复核通过。代码变更交付于Draft PR53/54，本次收口只更新决策文档与PR元数据。
 
-已批准运行配置为App内置CLI0.177.4、GPT-6.1 Sol和现有ChatGPT登录，指纹为 `73f96336b8a60ba4c6563f38b2a2a3c065cfd8876eefc920f7effdcdf20961c1`。12月18日App自动更新后，CLI变为0.178.0-alpha.5，产生候选指纹 `85e2208698376e654f3663d5168bc3ea3a5fe79b6d9705ad2937fcfe2542e4f3`，已通知并等待用户明确确认。新版尚未激活，当前runtime为waiting_model_confirmation。
+证据新版完成11月30日至12月5日6天发布与导入。其余8天保留原日报和导入记录。历史Web当前664条日期关联记录，已采集证据709条，另45条作为本轮明确保留的导入覆盖缺口。12月17、18日实时日报已生成并导入。
 
-证据新版已完成11月30日至12月5日6天的发布与导入。12月6日至13日8天保留原日报、导入记录和已采集证据，等待新版本确认及只读探针。最新实时12月17、18日日报已生成并导入。
+证据盘点恢复68条摘要，12条仍待补全。原文复核682条可读取、6条跳转受限、21条内容不可用。核验时间按实际补核时间保存。上述结果保留于14份evidence.json和对应回执中。
+
+原批准CLI0.177.4配置指纹为 `73f96336b8a60ba4c6563f38b2a2a3c065cfd8876eefc920f7effdcdf20961c1`。App自动更新后的CLI0.178.0-alpha.5候选指纹为 `85e2208698376e654f3663d5168bc3ea3a5fe79b6d9705ad2937fcfe2542e4f3`。用户选择在本轮结束版本验证与激活流程，runtime门禁保留其记录。
 
 ## 运行路径与调度
 
@@ -28,6 +30,8 @@
 ```bash
 python3 /Users/jiexinlv/.codex/worktrees/cortexops-daily-runtime/CortexOps/scripts/daily-jobs.py --data-root /Users/jiexinlv/CortexOps status
 ```
+
+以下人工唤醒入口供后续运维查询，当前14天历史job的Freeze应由新的用户指令解除。
 
 人工唤醒恢复服务：
 
@@ -57,10 +61,10 @@ launchctl kickstart gui/$(id -u)/com.cortexops.daily-recovery
 
 ## 验收与备份
 
-逐日清单：`outputs/daily-recovery-2026-11-30_2026-12-13.md`。机器证据：state/daily下的recovery-acceptance.json、recovery-publication-audit.json、recovery-idempotency.json、recovery-web-ssr-check.json。
+当前Freeze逐日清单为`outputs/dashboard-repair-2026-12-18.md`，机器回执为`state/daily/dashboard-freeze-receipt.json`。首版历史验收清单为`outputs/daily-recovery-2026-11-30_2026-12-13.md`。机器证据：state/daily下的recovery-acceptance.json、recovery-publication-audit.json、recovery-idempotency.json、recovery-web-ssr-check.json。
 
 后端当前139项测试通过，格式校验失败保留私有诊断产物。前端阅读流程已通过隔离浏览器的增删、限定范围确认、双标签版本保护与同版/新版重导验收。前端最终190项测试、类型检查、改动文件eslint、正式构建及聚焦逻辑复核通过，实际3014预览已更新为2536696。全量eslint仍有1个本轮未改动的summary-tooltip.tsx:51基线问题。
 
-真实重复执行退出0，14天发布/导入回执、数据库计数和15次生成诊断均未增加或改变；所有原有数据库行保持不变。live memory/pools未改写。导入前后数据库快照分别位于state/daily/backups/2026-12-16-before-report-import与2026-12-16-after-recovery。
+2026-12-16首版验收的真实重复执行退出0，14天发布/导入回执、数据库计数和15次生成诊断均未增加或改变；所有原有数据库行保持不变。live memory/pools未改写。导入前后数据库快照分别位于state/daily/backups/2026-12-16-before-report-import与2026-12-16-after-recovery。
 
 11/30通过完整快照中历史时间窗内3条真实数据重建，原空日报与六页原始响应保留；不能证明原历史精选成员关系。该限制已写入报告，来源完整不等于历史覆盖完全。

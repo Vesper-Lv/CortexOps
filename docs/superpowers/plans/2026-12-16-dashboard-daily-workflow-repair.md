@@ -8,9 +8,15 @@
 
 **Tech Stack:** Existing Python runner, Codex App CLI 0.177.4 / GPT-6.1 Sol / ChatGPT login, Next.js, React, TypeScript, Prisma/SQLite and Vitest. No new dependencies.
 
+## Freeze Decision — 2026-12-18
+
+The user closed this implementation scope at the current code and test baseline. Historical generation and Web imports for2026-12-06 through2026-12-13 are cancelled for this round. All14 historical jobs are paused to preserve the prepared raw and evidence files. The six completed evidence-backed revisions and664 current historical Web rows form the delivered data checkpoint. The remaining45 prepared rows are an explicitly deferred visibility gap. The new CLI version request is closed for this task. Reactivation requires a new user instruction.
+
+Backend runtime code d04133a and frontend2536696 are the frozen implementation baseline, with139 backend and190 frontend passing tests. Documentation and PR metadata record the freeze without implementation changes.
+
 ## Global Constraints
 
-- Status: approved for execution on 2026-12-17. The user confirmed execution after checking consistency with pending-record visibility and historical verification timestamps.
+- Status: frozen by user decision on2026-12-18 after approved execution on2026-12-17. The user confirmed execution after checking consistency with pending-record visibility and historical verification timestamps.
 - Preserve all existing dirty files in both original repositories. Inspect branch, remote and status before execution; use an isolated `codex/` worktree under `/Users/jiexinlv/.codex/worktrees` for new implementation.
 - The historical recovery scope remains exactly `2026-11-30` through `2026-12-13`, inclusive. Do not expand to 88 days or refetch valid raw files.
 - Keep the approved CLI, model, login and schedule. This repair does not require a model or API switch.
@@ -119,9 +125,9 @@ Consumes: verified raw sources and the approved source policy. Produces: source-
 - [x] Add failing source/generation fixtures for: usable verified content, unverified source, transport failure, login page, redirect loop and changed evidence hash. A valid fixture must permit policy-based selection; unavailable evidence must produce an explained downgrade rather than an invented verified state.
 - [x] Define the original-content check separately from API validation. HTML can be valid article content; HTML is invalid where the source API contract requires JSON/Atom. HTTP 301 alone proves neither. Validate each destination before requesting it; do not broaden the existing API host allowlist to arbitrary article domains.
 - [x] Collect only the missing evidence required for selection and the missing AIhot metadata already identified in `state/daily/recovery-collection-coverage-audit.json`. Preserve the 80 raw title/link records even if enrichment fails; retain their concrete pending/error outcomes.
-- [ ] Make those identifiable raw-only records visible in Web as pending metadata/verification, using actual source titles, links and raw provenance. Do not invent summaries or classify them as recommended to make them displayable. Include their counts in coverage and UI acceptance.
+- [ ] Deferred by the user Freeze decision for45 unimported records. Make those identifiable raw-only records visible in Web as pending metadata/verification, using actual source titles, links and raw provenance. Do not invent summaries or classify them as recommended to make them displayable. Include their counts in coverage and UI acceptance.
 - [x] Attach receipts to trusted facts and keep model execution isolated. The model consumes actual evidence rather than claiming it visited websites. Record current verification time separately from historical publication date.
-- [ ] Regenerate only affected outputs as new revisions and reimport using the existing recovery mechanism. Preserve prior revisions, manual judgments and valid raw bytes. Do not declare original historical membership or historical website availability recovered from a present-day probe.
+- [ ] Cancelled for the remaining8 dates by the user Freeze decision. Regenerate only affected outputs as new revisions and reimport using the existing recovery mechanism. Preserve prior revisions, manual judgments and valid raw bytes. Do not declare original historical membership or historical website availability recovered from a present-day probe.
 - [x] Run focused tests, prompt validation and the phase logic review before enabling live recommendation regeneration.
 
 Deliverable: usable evidence can lead to AI-selected reading items; missing evidence remains visible and recoverable. A nonempty pack is demonstrated on a controlled eligible fixture, not forced on every real day.
@@ -185,3 +191,5 @@ Acceptance requires the user to be able to complete the daily decision workflow 
 - App auto-update changed CLI0.177.4 to0.178.0-alpha.5 and runtime fingerprint85e2208698376e654f3663d5168bc3ea3a5fe79b6d9705ad2937fcfe2542e4f3. User was notified and explicit version confirmation requested. Activation and remaining generation await that reply and a successful read-only probe.
 
 - Final delivery checkpoint. PR53 head e607ddb and PR54 head2536696 are pushed, updated, Draft and attached. Source visibility is still partial until remaining8 revisions import45 additional rows. Actual3014 SSR checks pass for12/18,11/30 and12/02. Task2 visibility and full regeneration remain open.
+
+The prior waiting-for-approval execution checkpoints above remain historical records. The current Freeze decision closes those pending requests and stops this round of backfill.
