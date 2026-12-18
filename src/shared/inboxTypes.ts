@@ -8,6 +8,7 @@ export type InboxSignal = {
   humanStatus: string;
   readingPackStatus: string;
   summary: string;
+  reason?: string;
   priorityRationale?: string;
   poolRationale?: string;
   contentTags?: string[];
@@ -24,6 +25,7 @@ export type PoolGroup = {
     finalPool: string | null;
     priority: string;
     summary: string;
+    reason?: string;
     hasLinkedTask: boolean;
     hasLinkedArtifact: boolean;
   }[];

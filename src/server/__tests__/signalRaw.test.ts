@@ -31,10 +31,10 @@ describe("parseSignalRaw", () => {
 });
 
 describe("pickSummary", () => {
-  it("prefers display_summary, then aihot_summary, then reason", () => {
+  it("prefers source summaries and keeps judgment reasons separate", () => {
     expect(pickSummary({ displaySummary: "d" }, "a", "r")).toBe("d");
     expect(pickSummary({}, "a", "r")).toBe("a");
-    expect(pickSummary({}, null, "r")).toBe("r");
+    expect(pickSummary({}, null, "r")).toBe("");
     expect(pickSummary({}, null, null)).toBe("");
   });
 });

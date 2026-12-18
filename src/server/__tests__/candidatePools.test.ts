@@ -37,7 +37,11 @@ describe("updateCandidatePriority", () => {
     auditCreate.mockReset().mockResolvedValue({});
     signalFindUnique.mockReset();
     signalUpdate.mockReset().mockResolvedValue({});
-    transaction.mockReset().mockImplementation(async (ops: unknown[]) => ops);
+    transaction.mockReset().mockImplementation(async (work) => work({
+      candidate: { update: candidateUpdate },
+      auditLog: { create: auditCreate },
+      signal: { findUnique: signalFindUnique, update: signalUpdate }
+    }));
   });
 
   it("updates candidate priority and syncs a linked signal", async () => {
@@ -46,9 +50,8 @@ describe("updateCandidatePriority", () => {
       recordKey: "signal-sync:daily:signal-1",
       priority: "P2"
     });
-    signalFindUnique.mockResolvedValue({
-      id: "signal-1"
-    });
+    const updatedAt = new Date(Date.now() + 1000);
+    signalFindUnique.mockResolvedValue({ id: "signal-1", updatedAt });
 
     await updateCandidatePriority("candidate-1", "P0");
 
@@ -58,7 +61,7 @@ describe("updateCandidatePriority", () => {
     });
     expect(signalUpdate).toHaveBeenCalledWith({
       where: { id: "signal-1" },
-      data: { priority: "P0" }
+      data: { priority: "P0", updatedAt: new Date(updatedAt.getTime() + 1) }
     });
   });
 });

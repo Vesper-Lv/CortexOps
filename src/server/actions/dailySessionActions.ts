@@ -87,7 +87,7 @@ export async function batchAddToReadingPack(signalIds: string[]) {
 
   for (const signal of signals) {
     if (signal.readingPackStatus !== "selected") {
-      await draftSignalEdit(signal.id, { type: "toggle_reading_pack" });
+      await draftSignalEdit(signal.id, { type: "set_reading_pack", selected: true });
     }
   }
 

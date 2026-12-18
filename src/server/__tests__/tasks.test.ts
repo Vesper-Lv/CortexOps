@@ -17,10 +17,8 @@ describe("promoteMemoToTask", () => {
     }
     for (const memoId of createdMemoIds.splice(0)) {
       await prisma.memo.deleteMany({ where: { id: memoId } });
+      await prisma.auditLog.deleteMany({ where: { entityType: "memo", entityId: memoId } });
     }
-    await prisma.auditLog.deleteMany({
-      where: { action: { in: ["promote_to_task", "update_fields"] } }
-    });
   });
 
   it("creates a task, deletes the memo, and writes an audit log", async () => {
@@ -60,8 +58,8 @@ describe("updateTask", () => {
   afterEach(async () => {
     for (const taskId of createdTaskIds.splice(0)) {
       await prisma.task.deleteMany({ where: { id: taskId } });
+      await prisma.auditLog.deleteMany({ where: { entityType: "task", entityId: taskId } });
     }
-    await prisma.auditLog.deleteMany({ where: { action: "update_fields" } });
   });
 
   it("updates title, description, and priority", async () => {
@@ -137,7 +135,7 @@ describe("listTasks", () => {
 
     const tasks = await listTasks();
 
-    expect(tasks.map((t) => t.title)).toEqual(["Newer task", "Older task"]);
+    expect(tasks.filter((task) => createdTaskIds.includes(task.id)).map((task) => task.id)).toEqual([newer.id, older.id]);
   });
 });
 
@@ -147,8 +145,8 @@ describe("createPracticeTask", () => {
   afterEach(async () => {
     for (const taskId of createdTaskIds.splice(0)) {
       await prisma.task.deleteMany({ where: { id: taskId } });
+      await prisma.auditLog.deleteMany({ where: { entityType: "task", entityId: taskId } });
     }
-    await prisma.auditLog.deleteMany({ where: { action: "create_practice" } });
   });
 
   it("creates today Task and is idempotent for same date+index", async () => {

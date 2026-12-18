@@ -1,24 +1,23 @@
 import Link from "next/link";
 import type { Route } from "next";
 import { FivePartSummary } from "@/components/dashboard/five-part-summary";
+import { LegacyPractice } from "@/components/dashboard/legacy-practice";
+import { getLegacyDailyPractice } from "@/server/services/dailyPractice";
 import { ReadingPack } from "@/components/dashboard/reading-pack";
 import { getDailyPageData } from "@/server/services/dailyView";
 import { getDailyReportDetail } from "@/server/services/reports";
 import type { PracticeOption } from "@/server/importers/dailyReportParser";
+import { listReportTasks } from "@/server/services/tasks";
+import { prisma } from "@/server/db";
+import { readUsageEvents, validDate } from "@/server/services/dailyRecovery";
+import { RetrospectivePanel } from "@/components/library/retrospective-panel";
+import { parseSignalRaw, pickSummary } from "@/server/signalRaw";
 
 export const dynamic = "force-dynamic";
 
 type PageProps = { params: Promise<{ date: string }> };
 
 function ReadOnlyPractices({ practices }: { practices: PracticeOption[] }) {
-  if (practices.length === 0) {
-    return (
-      <p className="rounded-md border border-dashed border-border bg-muted/30 px-4 py-3 text-sm text-muted-foreground">
-        今日练习暂无结构化内容。
-      </p>
-    );
-  }
-
   return (
     <ul className="flex flex-col gap-3">
       {practices.map((p) => (
@@ -36,17 +35,40 @@ function ReadOnlyPractices({ practices }: { practices: PracticeOption[] }) {
 
 export default async function DailyReportDetailPage({ params }: PageProps) {
   const { date } = await params;
-  const [report, pageData] = await Promise.all([
+  validDate(date);
+  const [report, pageData, legacyPractice] = await Promise.all([
     getDailyReportDetail(date),
-    getDailyPageData(date)
+    getDailyPageData(date),
+    getLegacyDailyPractice(date)
   ]);
 
   const hasReport = report?.kind === "daily";
+  const signals = hasReport ? (await prisma.signal.findMany({
+    where: { stream: "daily", date },
+    orderBy: { sourceLine: "asc" },
+    select: { id: true, title: true, originalUrl: true, sourceUrl: true, aihotSummary: true, reason: true, rawJson: true, finalPool: true, suggestedPool: true, humanStatus: true }
+  })).map(({ rawJson, aihotSummary, reason, ...signal }) => {
+    const raw = parseSignalRaw(rawJson);
+    const metadataPending = raw.metadataStatus === "pending" || raw.summaryStatus === "pending_metadata";
+    return {
+      ...signal,
+      displaySummary: metadataPending ? "" : pickSummary(raw, aihotSummary, null),
+      reason,
+      metadataPending,
+      sourceStatus: raw.sourceStatus ?? "unverified",
+      sourceReason: raw.sourceReason,
+      sourceCheckedAt: raw.sourceCheckedAt,
+      historicalLimitation: raw.historicalLimitation
+    };
+  }) : [];
+  const tasks = hasReport ? await listReportTasks(date) : [];
+  const read = hasReport && (await readUsageEvents(process.cwd())).some((e) => e.report_date === date && e.action === "read");
   const readingPack = pageData?.view.readingPack ?? [];
   const fivePart = hasReport ? report.fivePart : [];
-  const practices = hasReport ? report.practices : [];
+  const practices = hasReport ? report.practices.filter(({ index }) => index !== legacyPractice?.index) : [];
   const hasAnything =
     hasReport ||
+    legacyPractice ||
     readingPack.length > 0 ||
     fivePart.some((s) => s.content.trim().length > 0);
 
@@ -82,10 +104,13 @@ export default async function DailyReportDetailPage({ params }: PageProps) {
         <FivePartSummary sections={fivePart} />
       </div>
 
-      <div>
+      {hasReport && <RetrospectivePanel date={date} signals={signals} tasks={tasks} read={read} />}
+
+      {(legacyPractice || practices.length > 0) && <div>
         <h3 className="mb-3 text-xl font-semibold text-foreground">练习（只读）</h3>
-        <ReadOnlyPractices practices={practices} />
-      </div>
+        {legacyPractice && <LegacyPractice practice={legacyPractice} />}
+        {practices.length > 0 && <ReadOnlyPractices practices={practices} />}
+      </div>}
 
       <div>
         <h3 className="mb-3 text-xl font-semibold text-foreground">阅读包（只读）</h3>
@@ -99,7 +124,7 @@ export default async function DailyReportDetailPage({ params }: PageProps) {
       </div>
 
       <Link
-        href={"/dashboard/today" as Route}
+        href={`/dashboard/today?date=${date}` as Route}
         className="text-sm font-medium text-primary hover:underline"
       >
         在 Dashboard/Today 操作 →

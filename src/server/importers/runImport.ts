@@ -19,6 +19,8 @@ export type ImportRunCounts = {
 
 const MAX_ERROR_NOTES = 50;
 
+export class SignalImportConflict extends Error {}
+
 export type SignalRepository = {
   createImportRun(): Promise<{ id: string }>;
   upsertSignal(input: SignalInput & { importRunId: string }): Promise<void>;
@@ -78,14 +80,24 @@ export async function runImport(deps: ImportDeps, sources: ImportSource[]): Prom
           importedCandidates += 1;
         } else {
           const record = mapToSignal(line, { stream: source.stream, sourceFile: file.path });
-          await deps.repo.upsertSignal({ ...record, importRunId });
+          try {
+            await deps.repo.upsertSignal({ ...record, importRunId });
+          } catch (error) {
+            if (!(error instanceof SignalImportConflict)) throw error;
+            errors += 1;
+            errorNotes.push(`${file.path}#${line.line}: signal changed during import`);
+            continue;
+          }
           importedSignals += 1;
         }
       }
     }
   }
 
-  const status: ImportRunCounts["status"] = errors > 0 ? "partial" : "success";
+  let status: ImportRunCounts["status"] = "success";
+  if (errors > 0) {
+    status = importedSignals + importedCandidates > 0 ? "partial" : "failed";
+  }
   const notes =
     errorNotes.length > 0
       ? errorNotes.slice(0, MAX_ERROR_NOTES).join("\n") +

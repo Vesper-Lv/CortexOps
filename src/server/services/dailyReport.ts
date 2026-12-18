@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db";
 import type { FivePartSection, PracticeOption } from "@/server/importers/dailyReportParser";
 
@@ -28,8 +29,8 @@ export async function getDailyReport(date: string): Promise<DailyReportData | nu
   };
 }
 
-export async function getDailySession(date: string): Promise<DailySessionData | null> {
-  const row = await prisma.dailySession.findUnique({ where: { date } });
+export async function getDailySession(date: string, db: Prisma.TransactionClient = prisma): Promise<DailySessionData | null> {
+  const row = await db.dailySession.findUnique({ where: { date } });
   if (!row) return null;
   return {
     date: row.date,

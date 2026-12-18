@@ -82,6 +82,7 @@ export async function getPendingBacklogInboxGroups(): Promise<
       humanStatus: s.humanStatus ?? "pending",
       readingPackStatus: s.readingPackStatus ?? "not_selected",
       summary: pickSummary(raw, s.aihotSummary, s.reason),
+      reason: s.reason ?? undefined,
       priorityRationale: raw.priorityRationale,
       poolRationale: raw.poolRationale,
       contentTags: raw.contentTags
@@ -119,6 +120,7 @@ export async function getInboxToday(date?: string): Promise<{ date: string; sign
       humanStatus: s.humanStatus ?? "pending",
       readingPackStatus: s.readingPackStatus ?? "not_selected",
       summary: pickSummary(raw, s.aihotSummary, s.reason),
+      reason: s.reason ?? undefined,
       priorityRationale: raw.priorityRationale,
       poolRationale: raw.poolRationale,
       contentTags: raw.contentTags

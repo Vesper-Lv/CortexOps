@@ -109,6 +109,7 @@ function PoolCard({
                 {item.title}
               </a>
             </SummaryTooltip>
+            {item.reason && <p className="mt-1 text-xs text-muted-foreground">判断依据：{item.reason}</p>}
             <div className="mt-1 flex flex-wrap gap-1">
               <span className="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground">
                 {item.humanStatus}

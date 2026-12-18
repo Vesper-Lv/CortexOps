@@ -1,11 +1,13 @@
 import type { SignalView } from "@/server/services/dailyView";
 import { ContentTagChips } from "@/components/shared/content-tag-chips";
+import { SignalEvidence } from "@/components/shared/signal-evidence";
+import { ReadingItemActions, ReadingItemState, type ReadingControls } from "./reading-item-actions";
 
-export function ReadingPack({ items }: { items: SignalView[] }) {
+export function ReadingPack({ items, controls }: { items: SignalView[]; controls?: ReadingControls }) {
   return (
     <ul className="flex flex-col gap-4">
       {items.map((item, i) => (
-        <li key={i} className="rounded-md border border-border bg-surface p-4">
+        <li key={item.id ?? i} className="rounded-md border border-border bg-surface p-4">
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             <span className="rounded bg-muted px-2 py-0.5 font-medium">{item.priority || "—"}</span>
             <span className="rounded bg-muted px-2 py-0.5">{item.pool || "—"}</span>
@@ -18,7 +20,12 @@ export function ReadingPack({ items }: { items: SignalView[] }) {
           >
             {item.title}
           </a>
-          {item.summary && <p className="mt-2 text-sm leading-6 text-muted-foreground">{item.summary}</p>}
+          <ReadingItemState item={item} selected />
+          <SignalEvidence item={item} />
+          <p className="mt-2 text-sm leading-6 text-muted-foreground">{item.summary || "来源摘要待补全，可先查看原始链接。"}</p>
+          {item.aiReadingPackStatus !== "selected" && item.exclusionReason && (
+            <p className="mt-1 text-sm text-muted-foreground">AI 初始未入选原因 · {item.exclusionReason}</p>
+          )}
           <div className="mt-2">
             <ContentTagChips tags={item.contentTags} />
           </div>
@@ -41,6 +48,7 @@ export function ReadingPack({ items }: { items: SignalView[] }) {
               )}
             </>
           )}
+          <ReadingItemActions item={item} selected controls={controls} />
         </li>
       ))}
     </ul>

@@ -13,6 +13,8 @@ export type SignalLike = {
   aihotSummary: string | null;
   reason: string | null;
   rawJson: string;
+  humanStatus?: string | null;
+  updatedAt?: Date;
 };
 
 export type SignalView = {
@@ -30,12 +32,25 @@ export type SignalView = {
   poolRationale?: string;
   contentTags?: string[];
   isKnowledgeGap: boolean;
+  aiReadingPackStatus: string;
+  humanStatus: string;
+  metadataPending: boolean;
+  sourceStatus: string;
+  sourceReason?: string;
+  sourceCheckedAt?: string;
+  historicalLimitation?: string;
+  exclusionReason?: string;
+  reviewVersion?: string;
 };
 
 export type DailyReadingView = {
   readingPack: SignalView[];
   candidates: SignalView[];
   selectedCount: number;
+  aiSelectedCount: number;
+  collectedCount: number;
+  sourceVerifiedCount: number;
+  pendingMetadataCount: number;
   candidateCount: number;
   remainingCount: number;
 };
@@ -57,7 +72,16 @@ function toView(s: SignalLike): SignalView {
     priorityRationale: raw.priorityRationale,
     poolRationale: raw.poolRationale,
     contentTags: raw.contentTags,
-    isKnowledgeGap: pool === "knowledge_gap"
+    isKnowledgeGap: pool === "knowledge_gap",
+    aiReadingPackStatus: raw.aiReadingPackStatus ?? "unknown",
+    humanStatus: s.humanStatus ?? "pending",
+    reviewVersion: s.updatedAt?.toISOString(),
+    metadataPending: raw.metadataStatus === "pending" || raw.summaryStatus === "pending_metadata",
+    sourceStatus: raw.sourceStatus ?? "unverified",
+    sourceReason: raw.sourceReason,
+    sourceCheckedAt: raw.sourceCheckedAt,
+    historicalLimitation: raw.historicalLimitation,
+    exclusionReason: raw.exclusionReason || raw.priorityRationale || raw.readReason || s.reason || undefined
   };
 }
 
@@ -69,6 +93,13 @@ export function buildReadingView(signals: SignalLike[]): DailyReadingView {
     readingPack,
     candidates,
     selectedCount: readingPack.length,
+    aiSelectedCount: signals.filter((s) => parseSignalRaw(s.rawJson).aiReadingPackStatus === "selected").length,
+    collectedCount: signals.length,
+    sourceVerifiedCount: signals.filter((s) => parseSignalRaw(s.rawJson).sourceStatus === "verified_content").length,
+    pendingMetadataCount: signals.filter((s) => {
+      const raw = parseSignalRaw(s.rawJson);
+      return raw.metadataStatus === "pending" || raw.summaryStatus === "pending_metadata";
+    }).length,
     candidateCount: candidates.length,
     remainingCount
   };
@@ -77,7 +108,6 @@ export function buildReadingView(signals: SignalLike[]): DailyReadingView {
 export function getRemainingLinks(signals: SignalLike[]): SignalView[] {
   return signals
     .filter((s) => s.readingPackStatus !== "selected")
-    .filter((s) => s.priority === "P0" || s.priority === "P1")
     .map(toView);
 }
 

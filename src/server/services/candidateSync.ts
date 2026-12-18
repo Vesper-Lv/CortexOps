@@ -1,15 +1,19 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/server/db";
 import { computeStatusOnFinalize } from "@/shared/signalStatus";
 
-export async function syncSignalToCandidate(signalId: string): Promise<void> {
-  const s = await prisma.signal.findUnique({ where: { id: signalId } });
+export async function syncSignalToCandidate(
+  signalId: string,
+  client: Pick<Prisma.TransactionClient, "signal" | "candidate"> = prisma
+): Promise<void> {
+  const s = await client.signal.findUnique({ where: { id: signalId } });
   if (!s || s.humanStatus === "pending") return;
 
   const poolName = (s.finalPool ?? s.suggestedPool ?? "archive").replace(/_/g, "-");
   const recordKey = `signal-sync:${s.recordKey}`;
   const status = s.status ?? computeStatusOnFinalize(s.finalPool);
 
-  await prisma.candidate.upsert({
+  await client.candidate.upsert({
     where: { recordKey },
     create: {
       recordKey,

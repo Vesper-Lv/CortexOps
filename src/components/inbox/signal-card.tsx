@@ -80,6 +80,7 @@ export function SignalCard({ signal }: { signal: InboxSignal }) {
         {signal.title}
       </a>
       {signal.summary && <p className="mt-1 text-sm text-muted-foreground">{signal.summary}</p>}
+      {signal.reason && <p className="mt-1 text-xs text-muted-foreground">判断依据：{signal.reason}</p>}
       <div className="mt-2">
         <ContentTagChips tags={signal.contentTags} />
       </div>
@@ -105,7 +106,7 @@ export function SignalCard({ signal }: { signal: InboxSignal }) {
         <button
           type="button"
           disabled={pending}
-          onClick={() => run(() => submitDraft(signal.id, { type: "toggle_reading_pack" }))}
+          onClick={() => run(() => submitDraft(signal.id, { type: "set_reading_pack", selected: true }))}
           className="absolute bottom-3 right-3 rounded border border-border bg-surface px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
         >
           加入阅读包
