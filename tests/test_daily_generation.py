@@ -122,6 +122,83 @@ class GenerationTests(unittest.TestCase):
                 self.assertNotEqual(w.load(DATE)["report"]["status"], "published")
                 self.assertEqual([path.read_bytes() for path in paths], prior)
 
+    def test_attempt_metrics_include_exact_input_and_transport_failure(self):
+        import subprocess
+        captured = []
+        def fail(stage, options):
+            captured.append(options["input"].encode())
+            raise subprocess.TimeoutExpired("fake", 900, output="private stdout")
+        w = self.instance(runtime=FakeRuntime(fail))
+        w.recover(day=DATE, report_only=True)
+        diagnostic, = (w.daily / "diagnostics" / DATE).glob("*.json")
+        data = json.loads(diagnostic.read_bytes())
+        self.assertEqual(data["input_bytes"], len(captured[0]))
+        self.assertEqual(data["input_sha256"], sources.digest(captured[0]))
+        self.assertEqual(data["cli_calls"], 1)
+        self.assertIsNone(data["usage"])
+        self.assertIsNone(data["num_turns"])
+        self.assertIsNone(data["tool_calls"])
+        self.assertNotIn("private stdout", diagnostic.read_text())
+
+    def test_failed_agy_exit_retains_reported_usage(self):
+        class FailedAgy(FakeRuntime):
+            def read(self):
+                state = super().read()
+                state["active"]["provider"] = "antigravity"
+                return state
+            def arguments(self, config, workspace, **kwargs):
+                self.stage = Path(workspace)
+                return ["fake-agy"]
+            def run(self, args, **kwargs):
+                if getattr(self, "timeout", False):
+                    import subprocess
+                    raise subprocess.TimeoutExpired("fake-agy", 900,
+                        output=b'{"status":"ERROR","num_turns":4,"usage":{"input_tokens":50}}')
+                return SimpleNamespace(returncode=1, stderr="private failure text",
+                    stdout=json.dumps({"status": "ERROR", "num_turns": 2, "tool_calls": 0,
+                        "usage": {"input_tokens": 100, "output_tokens": 5, "cached_tokens": 25}}))
+        w = self.instance(runtime=FailedAgy())
+        w.recover(day=DATE, report_only=True)
+        diagnostic, = (w.daily / "diagnostics" / DATE).glob("*.json")
+        data = json.loads(diagnostic.read_bytes())
+        self.assertEqual(data["cli_calls"], 1)
+        self.assertEqual(data["num_turns"], 2)
+        self.assertEqual(data["tool_calls"], 0)
+        self.assertEqual(data["usage"], {"input_tokens": 100, "output_tokens": 5, "cached_tokens": 25})
+        self.assertNotIn("private failure text", diagnostic.read_text())
+        w.runtime.timeout = True
+        previous = set((w.daily / "diagnostics" / DATE).glob("*.json"))
+        w.control("retry", DATE, "report")
+        w.recover(day=DATE, report_only=True)
+        latest, = set((w.daily / "diagnostics" / DATE).glob("*.json")) - previous
+        timed_out = json.loads(latest.read_bytes())
+        self.assertEqual(timed_out["cli_calls"], 1)
+        self.assertEqual(timed_out["num_turns"], 4)
+        self.assertEqual(timed_out["usage"]["input_tokens"], 50)
+        self.assertIsNone(timed_out["usage"]["cached_tokens"])
+        self.assertIsNone(timed_out["tool_calls"])
+
+    def test_provenance_changes_with_runtime_implementation_and_policy(self):
+        import tempfile
+        import shutil
+        code = Path(__file__).resolve().parents[1]
+        config = FakeRuntime().read()["active"]
+        with tempfile.TemporaryDirectory() as folder:
+            copied = Path(folder)
+            for relative in ("scripts/lib/daily_generation.py", "scripts/lib/daily_jobs.py",
+                "scripts/lib/daily_runtime.py", "scripts/lib/daily_sources.py", "scripts/lib/daily_evidence.py",
+                "prompts/daily-ai-pm.md", "docs/source-policy.md", "docs/ingestion-normalization.md", "docs/focus-policy.md"):
+                target = copied / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(code / relative, target)
+            baseline = gen.publication_provenance(copied, config)["code_sha256"]
+            for relative in ("scripts/lib/daily_runtime.py", "scripts/lib/daily_generation.py", "docs/source-policy.md"):
+                target = copied / relative
+                original = target.read_bytes()
+                target.write_bytes(original + b"\n")
+                self.assertNotEqual(gen.publication_provenance(copied, config)["code_sha256"], baseline)
+                target.write_bytes(original)
+
     def test_publishes_facts_before_marker_and_import_ack_then_reuses(self):
         w = self.instance(importer=self.receipt)
         w.recover(day=DATE, report_only=True)

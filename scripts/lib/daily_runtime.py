@@ -76,6 +76,20 @@ def parse_agy_json(output):
     return None
 
 
+def agy_metrics(output):
+    """Retain only counters actually supplied by the CLI status envelope."""
+    payload = parse_agy_json(output) or {}
+    def count(value):
+        return value if type(value) is int and value >= 0 else None
+    usage = payload.get("usage")
+    return {
+        "usage": {field: count(usage.get(field)) for field in
+                  ("input_tokens", "output_tokens", "cached_tokens")} if isinstance(usage, dict) else None,
+        "num_turns": count(payload.get("num_turns")),
+        "tool_calls": count(payload.get("tool_calls")),
+    }
+
+
 def agy_annotations(output):
     """Decode the final CLI envelope, retaining legacy response JSON support."""
     payload = parse_agy_json(output)

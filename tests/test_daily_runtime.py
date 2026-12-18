@@ -56,6 +56,19 @@ class RuntimeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runtime.agy_annotations(json.dumps(payload))
 
+    def test_agy_metrics_only_retain_reported_numeric_counts(self):
+        empty = runtime.agy_metrics("broken")
+        self.assertEqual(empty, {"usage": None, "num_turns": None, "tool_calls": None})
+        output = json.dumps({"status": "ERROR", "usage": {"input_tokens": 100,
+            "output_tokens": 20, "cached_tokens": 40, "secret": "private"},
+            "num_turns": 3, "tool_calls": 2})
+        self.assertEqual(runtime.agy_metrics(output), {"usage": {"input_tokens": 100,
+            "output_tokens": 20, "cached_tokens": 40}, "num_turns": 3, "tool_calls": 2})
+        invalid = json.dumps({"status": "SUCCESS", "num_turns": True,
+            "tool_calls": -1, "usage": {"input_tokens": "100", "cached_tokens": 1}})
+        self.assertEqual(runtime.agy_metrics(invalid), {"usage": {"input_tokens": None,
+            "output_tokens": None, "cached_tokens": 1}, "num_turns": None, "tool_calls": None})
+
     def test_initial_probe_failure_is_durable_and_notified_once(self):
         self.cli_fail = True
         r = self.instance()

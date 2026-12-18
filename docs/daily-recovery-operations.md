@@ -68,3 +68,13 @@ launchctl kickstart gui/$(id -u)/com.cortexops.daily-recovery
 2026-12-16首版验收的真实重复执行退出0，14天发布/导入回执、数据库计数和15次生成诊断均未增加或改变；所有原有数据库行保持不变。live memory/pools未改写。导入前后数据库快照分别位于state/daily/backups/2026-12-16-before-report-import与2026-12-16-after-recovery。
 
 11/30通过完整快照中历史时间窗内3条真实数据重建，原空日报与六页原始响应保留；不能证明原历史精选成员关系。该限制已写入报告，来源完整不等于历史覆盖完全。
+
+## 日报判断输入与结构化返回
+
+生成脚本在临时目录保留完整可信事实供合并，将去冗余事实视图、此前七天去重历史、现行 prompt 与三份 policy 全文及 SHA256 版本组成判断上下文。正文片段沿用 4000 字符上限与截断披露，模型只需评估上下文。
+
+agy 通过标准输入接收完整上下文，命令参数仅引用临时 JSON Schema 文件。会话权限设置显式拒绝文件、命令、URL 与 MCP 操作。CLI 成功状态中的 `structured_output` 优先解析，旧版 `response` 中的 JSON 继续兼容。脚本将结果写入隔离目录的 `annotations.json`，沿用事实合并、来源重验和发布门禁。Codex 调用继续兼容原文件返回路径。
+
+每次生成诊断记录发送文本的 UTF-8 字节数、SHA256 与实际 CLI 调用次数。agy 返回的数值 `usage.input_tokens`、`usage.output_tokens`、`usage.cached_tokens`、`num_turns`、`tool_calls` 按实际提供值记录，缺失为 null。缓存输入属于输入总量的子项，统计时沿用 `input_tokens`。失败退出与超时中可获得的计量也保留，诊断只提取这些计数。代码版本哈希覆盖生成、运行时及政策实现。
+
+本轮仅以合成数据和模拟 CLI 验证。agy 的空 `--print=` 配合标准输入、权限拒绝的实际效果、实际 usage 返回字段、真实 Token 节省比例与筛选质量均待后续授权实测。历史 Freeze 继续有效，真实日报生成及 Web 导入由后续授权启动。

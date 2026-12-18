@@ -22,7 +22,7 @@ import xml.etree.ElementTree as ET
 from . import daily_sources as src
 from . import daily_evidence as ev
 from .daily_jobs import fingerprint
-from .daily_runtime import agy_annotations, classify_failure, clean_env, execution_model
+from .daily_runtime import agy_annotations, agy_metrics, classify_failure, clean_env, execution_model
 
 LABELS = ("行业信号", "工程信号", "研究信号", "工作流信号", "风险提示")
 PLAN_B_LABELS = ("今日 3 件最值得知道的事", "商业化 / GTM 观察", "值得试或需要警惕的 1–2 个点")
@@ -623,7 +623,9 @@ def _retain_failed_annotations(directory, path, facts_snapshot, diagnostic):
 def generate(worker, job, states, source_fingerprint):
     day = job["date"]
     token = uuid.uuid4().hex
-    diagnostic = {"date": day, "attempt_id": token, "started_at": src.timestamp()}
+    diagnostic = {"date": day, "attempt_id": token, "started_at": src.timestamp(),
+                  "input_bytes": None, "input_sha256": None, "cli_calls": 0,
+                  "usage": None, "num_turns": None, "tool_calls": None}
     try:
         evidence_fingerprint = ev.fingerprint(worker.root, day)
         receipt_fingerprint = ev.receipt_fingerprint(worker.root, day)
@@ -643,11 +645,14 @@ def generate(worker, job, states, source_fingerprint):
                 instructions = instructions.replace("只写 annotations.json", "只返回判断 JSON，由脚本写入 annotations.json")
                 instructions = instructions.replace("完成前确认 annotations.json 非空", "完成前确认返回 JSON 非空")
             prompt_text = instructions + "\n判断上下文 JSON\n" + json.dumps(context, ensure_ascii=False, separators=(",", ":"))
+            input_body = prompt_text.encode("utf-8")
+            diagnostic.update(input_bytes=len(input_body), input_sha256=src.digest(input_body))
             try:
                 if provider == "antigravity":
                     schema_path = folder / "annotations-schema.json"
                     src.write_json(schema_path, annotations_schema(day))
                     args = worker.runtime.arguments(active, folder, schema_path=schema_path)
+                    diagnostic["cli_calls"] += 1
                     result = worker.runtime.run(
                         args,
                         input=prompt_text,
@@ -659,6 +664,7 @@ def generate(worker, job, states, source_fingerprint):
                     )
                 else:
                     args = worker.runtime.arguments(active, folder)
+                    diagnostic["cli_calls"] += 1
                     result = worker.runtime.run(
                         args,
                         input=prompt_text,
@@ -669,7 +675,14 @@ def generate(worker, job, states, source_fingerprint):
                         env=clean_env("openai"),
                     )
             except (OSError, subprocess.SubprocessError) as exc:
+                if provider == "antigravity":
+                    output = getattr(exc, "stdout", None)
+                    if isinstance(output, bytes):
+                        output = output.decode("utf-8", errors="replace")
+                    diagnostic.update(agy_metrics(output))
                 raise GenerationError("transport") from exc
+            if provider == "antigravity":
+                diagnostic.update(agy_metrics(result.stdout))
             diagnostic["exit_code"] = result.returncode
             if result.returncode:
                 raise GenerationError(classify_failure(result.stdout + result.stderr))
