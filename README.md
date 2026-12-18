@@ -5,8 +5,9 @@ system.
 
 ## Contents
 
-- `AGENTS.md`: agent bootstrap; start at `docs/change-protocol.md`; optional
+- `AGENTS.md`: agent bootstrap; start at `docs/architecture.md` and `docs/change-protocol.md`; optional
   local collaboration retrieval via `docs/collaboration/index.md` when present
+- `docs/architecture.md`: four-layer architecture map, physical directory boundaries, and change guardrails
 - `docs/source-policy.md`: base execution policy for all automations
 - `docs/ingestion-normalization.md`: rules for turning raw inputs into signal objects
 - `docs/focus-policy.md`: user-controlled attention layer for future automation runs
