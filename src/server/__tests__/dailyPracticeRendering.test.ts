@@ -16,7 +16,8 @@ vi.mock("@/server/services/dailyView", () => ({
   getDailyPageData: async (date: string) => ({
     date, remaining: [],
     view: { collectedCount: 0, sourceVerifiedCount: 0, pendingMetadataCount: 0, aiSelectedCount: 0, selectedCount: 0, remainingCount: 0, readingPack: [] }
-  })
+  }),
+  getAdjacentDailyDates: async () => ({ prevDate: null, nextDate: null, availableDates: [] })
 }));
 
 const candidate: PracticeCandidate = {

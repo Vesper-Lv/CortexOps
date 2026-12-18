@@ -55,3 +55,46 @@ it("propagates exhausted row retries inside the managed transaction", async () =
  expect(tx.dailyReport.upsert).not.toHaveBeenCalled();
  expect(tx.importRun.update).not.toHaveBeenCalled();
 });
+
+it("imports v1.1 Plan B three-piece daily report cleanly without five-part error", async () => {
+ const links = JSON.stringify({ id: "planb-1", date: day, priority: "P0", title: "Plan B Item", canonical_key: "https://example.org/b", reading_pack_status: "selected", triage_layer: "shortlist" }) + "\n";
+ const report = [
+  "# 今日 AI PM 行业雷达",
+  "",
+  "## 1. 30 秒早报",
+  "",
+  "**今日 3 件最值得知道的事**：",
+  "- **Stripe Agent 计费**：单日调用增长 3 倍。",
+  "",
+  "**商业化 / GTM 观察**：",
+  "按结果计费在 2B 场景渗透加快。",
+  "",
+  "**值得试或需要警惕的 1–2 个点**：",
+  "- 试点用量计费模型。",
+  "",
+  "## 2. 今日决策队列（Shortlist，上限 10 条）"
+ ].join("\n");
+ await mkdir(path.join(root, "state/daily/active"), { recursive: true });
+ await mkdir(path.join(root, "state/daily/jobs"), { recursive: true });
+ await writeFile(path.join(root, `state/daily/active/${day}-links.jsonl`), links);
+ await writeFile(path.join(root, `state/daily/active/${day}-report.md`), report);
+ await writeFile(
+  path.join(root, `state/daily/jobs/${day}.json`),
+  JSON.stringify({
+   schema_version: 1,
+   date: day,
+   paused: false,
+   sources: Object.fromEntries(["aihot", "github", "arxiv"].map((s) => [s, { status: "ok", item_count: 1 }])),
+   report: { status: "published", revision: 3, links_sha256: hash(links), report_sha256: hash(report) },
+   import: { status: "pending" }
+  })
+ );
+ const { client, tx } = fakeClient();
+ const receipt = await importRecoveryDate(root, day, client);
+ expect(receipt.revision).toBe(3);
+ expect(receipt.importedSignals).toBe(1);
+ expect(tx.dailyReport.upsert).toHaveBeenCalledTimes(1);
+ const savedSections = JSON.parse(tx.dailyReport.upsert.mock.calls[0][0].create.fivePartJson);
+ expect(savedSections).toHaveLength(3);
+ expect(savedSections.map((s: { key: string }) => s.key)).toEqual(["top3", "gtm", "watch"]);
+});

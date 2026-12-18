@@ -1,3 +1,4 @@
+import { GlobalSearchModal } from "@/components/layout/global-search-modal";
 import { SectionNav } from "@/components/layout/section-nav";
 import { TopNav } from "@/components/layout/top-nav";
 
@@ -15,8 +16,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 Vesper&apos;s Workspace
               </h1>
             </div>
-            <div className="rounded-md border border-border bg-surface px-3 py-2 text-sm text-muted-foreground">
-              Codex automations remain the runner
+            <div className="flex flex-wrap items-center gap-3">
+              <GlobalSearchModal />
+              <div className="rounded-md border border-border bg-surface px-3 py-1.5 text-xs text-muted-foreground">
+                Antigravity (`agy`) · Gemini 4 Neon
+              </div>
             </div>
           </div>
           <nav>

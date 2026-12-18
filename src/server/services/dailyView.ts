@@ -4,6 +4,7 @@ import { parseSignalRaw, pickSummary } from "@/server/signalRaw";
 export type SignalLike = {
   id?: string;
   title: string | null;
+  sourceName?: string | null;
   originalUrl: string | null;
   sourceUrl: string | null;
   priority: string | null;
@@ -17,10 +18,15 @@ export type SignalLike = {
   updatedAt?: Date;
 };
 
+export type SourceBucket = "x" | "industry" | "open_source";
+
 export type SignalView = {
   id?: string;
   title: string;
   url: string;
+  sourceName: string;
+  sourceBucket: SourceBucket;
+  triageLayer: "shortlist" | "muted";
   priority: string;
   pool: string;
   summary: string;
@@ -55,13 +61,29 @@ export type DailyReadingView = {
   remainingCount: number;
 };
 
+function inferSourceBucket(sourceName: string, url: string): SourceBucket {
+  const lower = `${sourceName} ${url}`.toLowerCase();
+  if (lower.includes("x.com/") || lower.includes("twitter.com/") || sourceName.startsWith("X (") || sourceName === "X") {
+    return "x";
+  }
+  if (lower.includes("github.com") || lower.includes("arxiv.org") || sourceName === "GitHub" || sourceName === "arXiv") {
+    return "open_source";
+  }
+  return "industry";
+}
+
 function toView(s: SignalLike): SignalView {
   const raw = parseSignalRaw(s.rawJson);
   const pool = s.finalPool ?? s.suggestedPool ?? "";
+  const url = s.originalUrl ?? s.sourceUrl ?? "";
+  const sourceName = s.sourceName ?? (url.includes("github.com") ? "GitHub" : url.includes("arxiv.org") ? "arXiv" : "AIhot");
   return {
     ...(s.id ? { id: s.id } : {}),
     title: s.title ?? "(untitled)",
-    url: s.originalUrl ?? s.sourceUrl ?? "",
+    url,
+    sourceName,
+    sourceBucket: inferSourceBucket(sourceName, url),
+    triageLayer: s.readingPackStatus === "selected" ? "shortlist" : "muted",
     priority: s.priority ?? "",
     pool,
     summary: pickSummary(raw, s.aihotSummary, s.reason),
@@ -128,6 +150,24 @@ export async function getDailyReadingView(date?: string): Promise<{ date: string
     orderBy: [{ priority: "asc" }, { sourceLine: "asc" }]
   });
   return { date: targetDate, view: buildReadingView(signals) };
+}
+
+export async function getAdjacentDailyDates(
+  date: string
+): Promise<{ prevDate: string | null; nextDate: string | null; availableDates: string[] }> {
+  const rows = await prisma.signal.findMany({
+    where: { stream: "daily", date: { not: null } },
+    distinct: ["date"],
+    orderBy: { date: "asc" },
+    select: { date: true }
+  });
+  const availableDates = rows.map((r) => r.date).filter((d): d is string => Boolean(d));
+  const idx = availableDates.indexOf(date);
+  return {
+    prevDate: idx > 0 ? availableDates[idx - 1] : null,
+    nextDate: idx >= 0 && idx < availableDates.length - 1 ? availableDates[idx + 1] : null,
+    availableDates
+  };
 }
 
 export async function getDailyPageData(

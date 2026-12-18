@@ -1,4 +1,5 @@
 export type FivePartSection = { key: string; label: string; content: string };
+export type BriefingFormat = "plan_b" | "five_part";
 export type PracticeOption = {
   index: number;
   title: string;
@@ -6,6 +7,29 @@ export type PracticeOption = {
   duration?: string;
   suggestedPool?: string;
 };
+
+const PLAN_B_SECTIONS = [
+  {
+    key: "top3",
+    label: "今日 3 件最值得知道的事",
+    aliases: ["今日 3 件最值得知道的事", "今日3件最值得知道的事"]
+  },
+  {
+    key: "gtm",
+    label: "商业化 / GTM 观察",
+    aliases: ["商业化 / GTM 观察", "商业化/GTM 观察", "商业化 / GTM观察", "商业化/GTM观察"]
+  },
+  {
+    key: "watch",
+    label: "值得试或需要警惕的 1–2 个点",
+    aliases: [
+      "值得试或需要警惕的 1–2 个点",
+      "值得试或需要警惕的 1-2 个点",
+      "值得试或需要警惕的1–2个点",
+      "值得试或需要警惕的1-2个点"
+    ]
+  }
+];
 
 const FIVE_PART_SECTIONS = [
   {
@@ -35,6 +59,12 @@ const FIVE_PART_SECTIONS = [
   }
 ];
 
+const PLAN_B_KEYS = new Set(PLAN_B_SECTIONS.map((s) => s.key));
+
+export function isPlanBSections(sections: FivePartSection[]): boolean {
+  return sections.length === PLAN_B_SECTIONS.length && sections.every((s) => PLAN_B_KEYS.has(s.key));
+}
+
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -48,10 +78,13 @@ function extractSection(markdown: string, sectionNumber: number): string {
   return next?.index === undefined ? rest : rest.slice(0, next.index);
 }
 
-function findFivePartContent(block: string, aliases: string[]): string {
+function findLabeledContent(
+  block: string,
+  aliases: string[],
+  sectionDefs: ReadonlyArray<{ aliases: string[] }>
+): string {
   const labelAlternation = aliases.map(escapeRegex).join("|");
-  const allLabels = FIVE_PART_SECTIONS.flatMap((section) => section.aliases).map(escapeRegex).join("|");
-  // Colon may sit outside bold (**标签**：) or inside (**标签：**)
+  const allLabels = sectionDefs.flatMap((section) => section.aliases).map(escapeRegex).join("|");
   const re = new RegExp(
     `^\\s*(?:[-*]\\s+)?\\*\\*\\s*(?:${labelAlternation})\\s*(?:\\*\\*\\s*[：:]|[：:]\\s*\\*\\*)\\s*([\\s\\S]*?)(?=^\\s*(?:[-*]\\s+)?\\*\\*\\s*(?:${allLabels})\\s*(?:\\*\\*\\s*[：:]|[：:]\\s*\\*\\*)|(?![\\s\\S]))`,
     "m"
@@ -104,15 +137,32 @@ function parsePracticeLines(practiceBlock: string): PracticeOption[] {
 export function parseDailyReportMarkdown(markdown: string): {
   fivePart: FivePartSection[];
   practices: PracticeOption[];
+  briefingFormat: BriefingFormat;
 } {
-  const fiveBlock = extractSection(markdown, 1);
+  const sectionOne = extractSection(markdown, 1);
   const practiceBlock = extractSection(markdown, 4);
+
+  const planB = PLAN_B_SECTIONS.map((section) => ({
+    key: section.key,
+    label: section.label,
+    content: findLabeledContent(sectionOne, section.aliases, PLAN_B_SECTIONS)
+  }));
+  const isPlanBHeading = /^##\s*1[.．]\s*30\s*秒早报/m.test(markdown);
+  const hasPlanBContent = planB.some((section) => section.content.length > 0);
+
+  if (isPlanBHeading || hasPlanBContent) {
+    return {
+      fivePart: planB,
+      practices: parsePracticeLines(practiceBlock),
+      briefingFormat: "plan_b"
+    };
+  }
 
   const fivePart = FIVE_PART_SECTIONS.map((section) => ({
     key: section.key,
     label: section.label,
-    content: findFivePartContent(fiveBlock, section.aliases)
+    content: findLabeledContent(sectionOne, section.aliases, FIVE_PART_SECTIONS)
   }));
 
-  return { fivePart, practices: parsePracticeLines(practiceBlock) };
+  return { fivePart, practices: parsePracticeLines(practiceBlock), briefingFormat: "five_part" };
 }

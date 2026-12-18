@@ -123,3 +123,42 @@ Managed publication imports use one SQLite transaction per date for report and s
 ## Per-publication runtime provenance
 
 Every managed report revision records `report.provenance`: `runtime_fingerprint`, `model`, `provider`, `endpoint`, `cli_version`, and `code_sha256`. Markdown displays these versions; each links row carries `configuration_version`. The worker captures the actual active runtime once before generation, and publication still requires that same runtime. The code hash covers the actual generation/runtime/source/job modules and daily prompt/policies. Metadata enrichment of an already generated pair preserves old revisions, judgments, facts, stable IDs and original generated_at, then publishes a new revision and reimports it; it does not rerun the model or fabricate actions.
+
+## v1.1 Upgrade Contract (Plan B Briefing, Shortlist Funnel, New Sources, Antigravity CLI)
+
+### 1. Plan B 30-Second Briefing (Backward-Compatible with Legacy Five-Part)
+
+- Starting in v1.1, daily reports use **Plan B (`## 1. 30 秒早报`)** with three exact bold keys:
+  1. `**今日 3 件最值得知道的事**：`（具名 + 数字 + 为什么重要）
+  2. `**商业化 / GTM 观察**：`
+  3. `**值得试或需要警惕的 1–2 个点**：`
+- Audit and system metadata (`报告日期`, `实际生成时间`, `模型`, `CLI 版本`, `配置版本`, `生成代码版本`, `ingest_mode=...`) are moved out of the main briefing flow into a collapsed `<details>` block (`## 4. 运行与审计元信息`) at the bottom of the report.
+- Importers and UI MUST remain backward-compatible with legacy five-part reports (`行业信号` / `工程信号` / `研究信号` / `工作流信号` / `风险提示`).
+
+### 2. Daily Shortlist Hard Cap (8–10 Items), Slimmed Card Copy & 16-Tag Weight Engine
+
+- Each row in `YYYY-MM-DD-links.jsonl` may carry:
+  - `triage_layer`: `"shortlist"` (when `reading_pack_status == "selected"`) or `"muted"` (all other rows, retained for search and weekly missed-gem recovery).
+  - `mute_reason`: optional machine-readable string when muted (e.g. `not_selected`, `duplicate_7d`, `duplicate_suppressed`, `pending_metadata`, `unverified_content`, `shortlist_cap_overflow`).
+- `reading_pack_status == "selected"` is hard-capped at `MAX_SHORTLIST = 10` per day (target 8–10). Overflow items are deterministically demoted to `reading_pack_status = "candidate"`, `triage_layer = "muted"`, `mute_reason = "shortlist_cap_overflow"`.
+- **Slimmed Plan B Shortlist display**: Plan B renders ONLY `优先级理由` (`priority_rationale`, combining shortlist inclusion + P0 deep-read / P1 skim rationale) and `关注方向` (`focus_direction`, reading anchor). `pool_rationale` and `read_reason` are omitted from Plan B display and allowed to be `""` in JSONL (keys preserved for backward compatibility with legacy records/importers).
+- **16 High-Discrimination `content_tags`**: converged to `business model`, `GTM`, `2B`, `consumer AI`, `agent`, `eval`, `Vibe Coding`, `AI coding`, `workflow`, `UX`, `multimodal`, `RAG`, `memory`, `infra`, `security`, `research` — serving as the backend `PreferenceWeight` engine and weekly/monthly clustering bucket (plus subtle grey pills that feed `Cmd+K` search).
+
+### 3. Evidence Types (`original_web_probe` vs `source_api_evidence`)
+
+- Standard web-probed sources (AIhot, GitHub, arXiv) continue using `daily_evidence.py` with `evidence_type = "original_web_probe"`.
+- Native API sources behind login walls or structured API endpoints (e.g., Grok X `YYYY-MM-DD-grok-x-raw.json`, Podwise) use `evidence_type = "source_api_evidence"` with API-bound citations and timestamps; they are eligible for shortlist evaluation without scraping login-walled HTML.
+
+### 4. New v1.1 State Directories & Raw 30d/1y Retention
+
+- `state/daily/active/YYYY-MM-DD-grok-x-raw.json`: optional daily Grok X dual-track raw output (`skipped`/failure never blocks AIhot daily generation).
+- `state/podcasts/episodes.jsonl`: independent Podwise podcast summary feed (15 curated shows; consumed by Workbench `/podcasts`).
+- `state/models/snapshot.json` & `state/models/changelog.jsonl`: OpenRouter + LiteLLM model monitor snapshot (USD + CNY) and 4-category diff log (consumed by Workbench `/tools/models`).
+- `state/daily/backups/raw-YYYY-MM/`: raw files (`*-aihot-raw.json`, `*-aihot-items.json`, `*-github-raw.json`, `*-arxiv-raw.xml`, `*-grok-x-raw.json`) older than 30 days are moved here and retained for 1 year before purge; `*-links.jsonl` and `*-report.md` are never moved. **ADR-001 remains strict**: Web importers NEVER scan `state/daily/backups/`; only an explicit user-triggered read-only global search opt-in may query `backups/raw-*`.
+
+### 5. Antigravity CLI (`agy`) Runtime & Two-Tier Drift Gate
+
+- Daily, weekly, paper-radar, and monthly automations default to **Antigravity CLI** (`provider = "antigravity"`, default binary `/opt/homebrew/bin/agy`, default model `gemini-4-neon-high`, `AGY_CLI_DISABLE_AUTO_UPDATE=true`, `general.enableAutoUpdate = false`). Legacy `provider = "openai"` (`codex`) remains supported for backward compatibility.
+- **Two-Tier Drift Gate**:
+  1. **Routine CLI version/binary refresh** (`provider`, `endpoint`, `model`, and CLI binary `path` unchanged): automatically runs a read-only `READY` probe; if passed, updates `active` fingerprint with `approval.choice = "auto_approved_cli_update"` and proceeds without blocking. If the probe fails, halts and alerts (`waiting_model_confirmation`).
+  2. **Substantive change** (`provider`, `endpoint`, `model`, or binary `path` changed): holds for explicit human approval before probing or generating (preserving ADR-007).

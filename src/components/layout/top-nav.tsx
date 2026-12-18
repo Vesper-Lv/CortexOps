@@ -2,16 +2,16 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { navigationSections, sectionLandingHref } from "@/shared/navigation";
+import { findSectionByPath, navigationSections, sectionLandingHref } from "@/shared/navigation";
 
 export function TopNav() {
   const pathname = usePathname();
+  const activeSection = findSectionByPath(pathname);
 
   return (
     <div className="flex gap-1 overflow-x-auto">
       {navigationSections.map((section) => {
-        const isActive =
-          pathname === section.basePath || pathname.startsWith(`${section.basePath}/`);
+        const isActive = activeSection?.key === section.key;
         return (
           <Link
             key={section.key}

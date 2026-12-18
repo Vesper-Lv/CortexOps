@@ -225,3 +225,32 @@ model DailySession {
   candidatesDismissed     Boolean  @default(false)
   updatedAt               DateTime @updatedAt
 }
+
+model BehaviorEvent {
+  id             String    @id @default(cuid())
+  signalId       String
+  action         String    // pool_assign | like | dislike_skip | remove_from_pack | set_priority
+  tier           String    // strong_positive | explicit_positive | negative | neutral
+  negativeReason String?   // topic_not_interested | too_shallow | low_source_quality
+  weightDelta    Float     @default(0)
+  tagsJson       String    @default("[]")
+  sourceName     String?
+  snapshotJson   String    // Pre-state Signal fields + exact PreferenceWeight deltas for atomic Undo
+  undoneAt       DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([signalId])
+  @@index([createdAt])
+}
+
+model PreferenceWeight {
+  id         String   @id @default(cuid())
+  dimension  String   // tag | source
+  key        String
+  weight     Float    @default(0)
+  eventCount Int      @default(0)
+  updatedAt  DateTime @updatedAt
+
+  @@unique([dimension, key])
+  @@index([dimension])
+}

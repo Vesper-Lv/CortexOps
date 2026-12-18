@@ -8,6 +8,12 @@ export async function addMemoAction(formData: FormData) {
   revalidatePath("/inbox/memo");
 }
 
+export async function createPodcastMemoAction(input: { text: string; linkedUrl?: string }) {
+  await createMemo(input.text, { sourceContext: "podcast", linkedUrl: input.linkedUrl });
+  revalidatePath("/inbox/memo");
+  revalidatePath("/podcasts");
+}
+
 export async function updateMemoAction(id: string, text: string) {
   await updateMemo(id, text);
   revalidatePath("/inbox/memo");

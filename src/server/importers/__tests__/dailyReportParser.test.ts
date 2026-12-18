@@ -136,5 +136,33 @@ describe("parseDailyReportMarkdown", () => {
       "工作流内容",
       "风险内容"
     ]);
+    expect(parsed.briefingFormat).toBe("five_part");
+  });
+
+  it("parses v1.1 Plan B 30-second three-piece briefing cleanly", () => {
+    const md = `# 今日 AI PM 行业雷达
+
+## 1. 30 秒早报
+
+**今日 3 件最值得知道的事**：
+- **Anthropic & OpenAI 联合声明**：提前至 2027 H1 完成 PQC 迁移。
+- **Replit 一键后量子**：全量应用零配置启用混合密钥交换。
+
+**商业化 / GTM 观察**：
+托管一体化平台把安全合规转化为 2B 差异化卖点。
+
+**值得试或需要警惕的 1–2 个点**：
+- **值得试**：建立 2027–2028 PQC 供应商检查表。
+
+## 2. 今日决策队列（Shortlist，上限 10 条）
+`;
+
+    const parsed = parseDailyReportMarkdown(md);
+    expect(parsed.briefingFormat).toBe("plan_b");
+    expect(parsed.fivePart).toHaveLength(3);
+    expect(parsed.fivePart.map((s) => s.key)).toEqual(["top3", "gtm", "watch"]);
+    expect(parsed.fivePart[0]?.content).toContain("Anthropic & OpenAI");
+    expect(parsed.fivePart[1]?.content).toContain("2B 差异化卖点");
+    expect(parsed.fivePart[2]?.content).toContain("PQC 供应商检查表");
   });
 });

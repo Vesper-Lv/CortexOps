@@ -9,10 +9,19 @@ export async function listMemos(): Promise<MemoItem[]> {
   return rows.map((m) => ({ id: m.id, text: m.text, status: m.status }));
 }
 
-export async function createMemo(text: string): Promise<void> {
+export async function createMemo(
+  text: string,
+  options?: { sourceContext?: string; linkedUrl?: string }
+): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) return;
-  await prisma.memo.create({ data: { text: trimmed, sourceContext: "manual" } });
+  await prisma.memo.create({
+    data: {
+      text: trimmed,
+      sourceContext: options?.sourceContext ?? "manual",
+      linkedUrl: options?.linkedUrl ?? null
+    }
+  });
 }
 
 export async function updateMemo(id: string, text: string): Promise<void> {
