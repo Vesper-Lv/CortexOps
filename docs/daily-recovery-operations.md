@@ -2,17 +2,21 @@
 
 ## 当前状态
 
-2026-11-30至2026-12-13共14天已全部完成三源校验、日报生成和Web导入。逐日事实/摘要/SHA/配置版本/数据库集合验收14/14通过，共629条日期关联条目（394个不同canonical key）。原有27份有效raw保持字节不变。内容日期与实际生成时间分别记录；实际生成与导入发生在2026-12-16北京时间。
+2026-12-16 已完成首版14天日报与导入，覆盖629条日期关联记录。随后完整性复核发现80条AIhot标题和链接因摘要缺失被过滤，Dashboard还缺少阅读调整与工程练习主流程。本轮修复保留有效raw，补充原文证据和元数据，再逐日发布新版。当前新版生成正在进行，最终逐日清单以最新验收文件为准。
 
-运行配置为App内置CLI0.177.4、GPT-6.1 Sol和现有ChatGPT登录。用户已明确确认并完成最小只读验证，runtime为ready。配置指纹为 `73f96336b8a60ba4c6563f38b2a2a3c065cfd8876eefc920f7effdcdf20961c1`。没有安装或升级依赖，没有引入API Key或改用API计费。
+证据盘点已覆盖709条日期关联记录。68条摘要从已验证快照恢复，12条仍待补全。原文复核为682条可读取、6条跳转受限、21条内容不可用，相关状态在Web可见。原文可读取说明实际补核时取得可提取正文，AI仍须核对内容相关性。
+
+已批准运行配置为App内置CLI0.177.4、GPT-6.1 Sol和现有ChatGPT登录，指纹为 `73f96336b8a60ba4c6563f38b2a2a3c065cfd8876eefc920f7effdcdf20961c1`。12月18日App自动更新后，CLI变为0.178.0-alpha.5，产生候选指纹 `85e2208698376e654f3663d5168bc3ea3a5fe79b6d9705ad2937fcfe2542e4f3`，已通知并等待用户明确确认。新版尚未激活，当前runtime为waiting_model_confirmation。
+
+证据新版已完成11月30日至12月5日6天的发布与导入。12月6日至13日8天保留原日报、导入记录和已采集证据，等待新版本确认及只读探针。最新实时12月17、18日日报已生成并导入。
 
 ## 运行路径与调度
 
 后台09:00日报与每900秒恢复服务已获用户批准并安装；两者均RunAtLoad，恢复服务已人工再次唤醒并验证。本机系统时区已确认Asia/Shanghai，日历09:00据此触发。
 
 - 数据根：`/Users/jiexinlv/CortexOps`。
-- 后端固定代码：`/Users/jiexinlv/.codex/worktrees/cortexops-daily-runtime/CortexOps`，提交2d3f21f。
-- Workbench固定代码：`/Users/jiexinlv/.codex/worktrees/cortexops-recovery-runtime/CortexOps-web-workbench`，提交07ec64e。
+- 后端固定代码：`/Users/jiexinlv/.codex/worktrees/cortexops-daily-runtime/CortexOps`，提交d04133a。
+- Workbench固定代码：`/Users/jiexinlv/.codex/worktrees/cortexops-recovery-runtime/CortexOps-web-workbench`，提交2536696。
 - 数据库：`/Users/jiexinlv/CortexOps-web-workbench/prisma/dev.db`。
 - 模型程序：`/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`。
 - 原调度备份：`state/daily/backups/schedule-20261215T173124Z-a13ab8e1`。
@@ -55,7 +59,7 @@ launchctl kickstart gui/$(id -u)/com.cortexops.daily-recovery
 
 逐日清单：`outputs/daily-recovery-2026-11-30_2026-12-13.md`。机器证据：state/daily下的recovery-acceptance.json、recovery-publication-audit.json、recovery-idempotency.json、recovery-web-ssr-check.json。
 
-88项后端测试、2项shell检查与独立审查通过；103项前端测试、类型检查、改动文件eslint与独立审查通过。全量eslint仍有1个本轮未改动的summary-tooltip.tsx:51基线问题。
+后端当前139项测试通过，格式校验失败保留私有诊断产物。前端阅读流程已通过隔离浏览器的增删、限定范围确认、双标签版本保护与同版/新版重导验收。前端最终190项测试、类型检查、改动文件eslint、正式构建及聚焦逻辑复核通过，实际3014预览已更新为2536696。全量eslint仍有1个本轮未改动的summary-tooltip.tsx:51基线问题。
 
 真实重复执行退出0，14天发布/导入回执、数据库计数和15次生成诊断均未增加或改变；所有原有数据库行保持不变。live memory/pools未改写。导入前后数据库快照分别位于state/daily/backups/2026-12-16-before-report-import与2026-12-16-after-recovery。
 
