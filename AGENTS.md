@@ -1,5 +1,24 @@
 # AGENTS.md
 
+## Collaboration memory (optional)
+
+This Workbench repo does not own the collaboration ledger.
+
+Before meaningful UI/server changes, check whether the CortexOps collaboration
+index exists locally:
+
+`/Users/jiexinlv/CortexOps/docs/collaboration/index.md`
+
+When present, read that index first, then open
+`docs/collaboration/areas/web-workbench.md` via its Active Areas table. Use
+`entry_files` first; consult `impact_files` / history for full ownership. Do not
+create a second `docs/collaboration/` tree in this repo.
+
+When the index is missing (e.g. a public clone without local agent memory),
+start from tracked docs in this repo (`README.md`, `package.json` scripts) and
+CortexOps policy (`docs/change-protocol.md`, relevant `prompts/*.md` in the
+CortexOps repo). Chat / Codex memory is advisory only.
+
 ## Cursor Cloud specific instructions
 
 CortexOps is a single runnable service: the **CortexOps Workbench**, a Next.js 16 (App Router, Turbopack) + React 18 + Tailwind + Prisma/SQLite app in the repo root. The `automations/`, `state/`, `pools/`, and `docs/` directories are content/config data (not runnable services).
