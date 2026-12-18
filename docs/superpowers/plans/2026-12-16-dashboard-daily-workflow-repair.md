@@ -119,7 +119,7 @@ Consumes: verified raw sources and the approved source policy. Produces: source-
 - [x] Add failing source/generation fixtures for: usable verified content, unverified source, transport failure, login page, redirect loop and changed evidence hash. A valid fixture must permit policy-based selection; unavailable evidence must produce an explained downgrade rather than an invented verified state.
 - [x] Define the original-content check separately from API validation. HTML can be valid article content; HTML is invalid where the source API contract requires JSON/Atom. HTTP 301 alone proves neither. Validate each destination before requesting it; do not broaden the existing API host allowlist to arbitrary article domains.
 - [x] Collect only the missing evidence required for selection and the missing AIhot metadata already identified in `state/daily/recovery-collection-coverage-audit.json`. Preserve the 80 raw title/link records even if enrichment fails; retain their concrete pending/error outcomes.
-- [x] Make those identifiable raw-only records visible in Web as pending metadata/verification, using actual source titles, links and raw provenance. Do not invent summaries or classify them as recommended to make them displayable. Include their counts in coverage and UI acceptance.
+- [ ] Make those identifiable raw-only records visible in Web as pending metadata/verification, using actual source titles, links and raw provenance. Do not invent summaries or classify them as recommended to make them displayable. Include their counts in coverage and UI acceptance.
 - [x] Attach receipts to trusted facts and keep model execution isolated. The model consumes actual evidence rather than claiming it visited websites. Record current verification time separately from historical publication date.
 - [ ] Regenerate only affected outputs as new revisions and reimport using the existing recovery mechanism. Preserve prior revisions, manual judgments and valid raw bytes. Do not declare original historical membership or historical website availability recovered from a present-day probe.
 - [x] Run focused tests, prompt validation and the phase logic review before enabling live recommendation regeneration.
@@ -162,7 +162,7 @@ Deliverable: a report with an empty legacy practice array can still show enginee
 - [x] Verify a missing-summary record is inspectable with a pending label, a verified but unselected record remains accessible, and an AI-selected record still awaits the user's explicit confirmation. Neither rendering nor model verification may create a human-read or human-confirmed event.
 - [x] Verify the live preview contains the reconciled contract rather than the older report-practice baseline. Replace parser-format instructions in empty states with actionable product explanations.
 - [x] Run the full required checks and review. Record remaining evidence gaps separately from UI readiness and report/import readiness.
-- [ ] Update the applicable draft PRs or create focused draft follow-ups according to branch ancestry; push and attach the actual PRs after checks pass. Sync the durable ledger with the product acceptance result.
+- [x] Update the applicable draft PRs or create focused draft follow-ups according to branch ancestry; push and attach the actual PRs after checks pass. Sync the durable ledger with the product acceptance result.
 
 Acceptance requires the user to be able to complete the daily decision workflow from Today. File existence, import counts and an empty rendered module do not satisfy it.
 
@@ -183,3 +183,5 @@ Acceptance requires the user to be able to complete the daily decision workflow 
 - Source evidence covers709 date-associated records.68 missing summaries were recovered and12 remain pending.682 original pages are readable,6 have restricted redirects and21 have unavailable content. These gaps retain explicit outcomes.
 - Evidence-backed report revisions and Web imports are accepted for2026-11-30 through2026-12-05,6 of14 dates. Remaining8 dates retain their original reports and prepared evidence. Actual12/17 and12/18 reports are generated/imported.
 - App auto-update changed CLI0.177.4 to0.178.0-alpha.5 and runtime fingerprint85e2208698376e654f3663d5168bc3ea3a5fe79b6d9705ad2937fcfe2542e4f3. User was notified and explicit version confirmation requested. Activation and remaining generation await that reply and a successful read-only probe.
+
+- Final delivery checkpoint. PR53 head e607ddb and PR54 head2536696 are pushed, updated, Draft and attached. Source visibility is still partial until remaining8 revisions import45 additional rows. Actual3014 SSR checks pass for12/18,11/30 and12/02. Task2 visibility and full regeneration remain open.
