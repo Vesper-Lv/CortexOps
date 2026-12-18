@@ -135,12 +135,14 @@ Every managed report revision records `report.provenance`: `runtime_fingerprint`
 - Audit and system metadata (`报告日期`, `实际生成时间`, `模型`, `CLI 版本`, `配置版本`, `生成代码版本`, `ingest_mode=...`) are moved out of the main briefing flow into a collapsed `<details>` block (`## 4. 运行与审计元信息`) at the bottom of the report.
 - Importers and UI MUST remain backward-compatible with legacy five-part reports (`行业信号` / `工程信号` / `研究信号` / `工作流信号` / `风险提示`).
 
-### 2. Daily Shortlist Hard Cap (8–10 Items) & Muted Layer
+### 2. Daily Shortlist Hard Cap (8–10 Items), Slimmed Card Copy & 16-Tag Weight Engine
 
 - Each row in `YYYY-MM-DD-links.jsonl` may carry:
   - `triage_layer`: `"shortlist"` (when `reading_pack_status == "selected"`) or `"muted"` (all other rows, retained for search and weekly missed-gem recovery).
   - `mute_reason`: optional machine-readable string when muted (e.g. `not_selected`, `duplicate_7d`, `duplicate_suppressed`, `pending_metadata`, `unverified_content`, `shortlist_cap_overflow`).
 - `reading_pack_status == "selected"` is hard-capped at `MAX_SHORTLIST = 10` per day (target 8–10). Overflow items are deterministically demoted to `reading_pack_status = "candidate"`, `triage_layer = "muted"`, `mute_reason = "shortlist_cap_overflow"`.
+- **Slimmed Plan B Shortlist display**: Plan B renders ONLY `优先级理由` (`priority_rationale`, combining shortlist inclusion + P0 deep-read / P1 skim rationale) and `关注方向` (`focus_direction`, reading anchor). `pool_rationale` and `read_reason` are omitted from Plan B display and allowed to be `""` in JSONL (keys preserved for backward compatibility with legacy records/importers).
+- **16 High-Discrimination `content_tags`**: converged to `business model`, `GTM`, `2B`, `consumer AI`, `agent`, `eval`, `Vibe Coding`, `AI coding`, `workflow`, `UX`, `multimodal`, `RAG`, `memory`, `infra`, `security`, `research` — serving as the backend `PreferenceWeight` engine and weekly/monthly clustering bucket (plus subtle grey pills that feed `Cmd+K` search).
 
 ### 3. Evidence Types (`original_web_probe` vs `source_api_evidence`)
 

@@ -808,46 +808,33 @@ Each signal should receive content tags and use-case tags.
 
 - Type: string array with **1-2** items.
 - Required for `reading_pack_status=selected` items; recommended for all longlist items.
-- Values MUST come from the Content Tags vocabulary below (exact spelling).
-- Purpose: Workbench chip display and future Obsidian wiki-link export
-  (e.g. `[[agent]]`, frontmatter `tags:`).
+- Values MUST come from the **16 high-discrimination Content Tags** vocabulary below (exact spelling).
+- **v1.1 Role**: primary input to the **backend preference-weight engine (`PreferenceWeight` via 3-tier human feedback)** and **weekly/monthly cross-synonym trend & missed-gem clustering**; in the UI, rendered only as 1–2 low-contrast grey pills (clicking populates `Cmd+K` global search — no standalone tag tree or tag cloud).
 
-### Content Tags
+### Content Tags (v1.1 — 16 High-Discrimination Tags)
 
-Use one or more:
+Use 1–2 from:
 
 ```text
+business model
+GTM
+2B
+consumer AI
 agent
-RAG
 eval
+Vibe Coding
 AI coding
-multimodal
 workflow
+UX
+multimodal
+RAG
 memory
 infra
-developer tool
-productivity
-research
-consumer AI
-enterprise AI
 security
-data
-UX
-business model
-2B
-B2B
-AI PM
-Vibe Coding
-product validation
-prototype
-ROI
-integration
-collaboration
-interview story
-LLM
-Product
-Development
+research
 ```
+
+*(Deprecated generic filler tags such as `LLM`, `Product`, `Development`, `AI PM` remain readable in historical JSONL records for backward compatibility, but MUST NOT be emitted in new v1.1 runs so preference weights stay sharp.)*
 
 ### Use-Case Tags
 

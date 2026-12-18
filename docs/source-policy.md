@@ -348,8 +348,11 @@ The daily AI PM radar should:
     `今日 3 件最值得知道的事`, `商业化 / GTM 观察`, `值得试或需要警惕的 1–2 个点`.
     Each section must include concrete, named, numbered takeaways (short bullets + bold highlights allowed).
     Legacy five-part reports (`行业信号`, `工程信号`, `研究信号`, `工作流信号`, `风险提示`) remain accepted for historical read compatibility.
-7b. Shortlist (`reading_pack_status=selected`) JSONL items must include `priority_rationale`, `pool_rationale`,
-    `content_tags` (1-2 tags from the content-tag vocabulary), `read_reason`, and `focus_direction`.
+7b. Shortlist (`reading_pack_status=selected`) JSONL items must include `priority_rationale`
+    (combining why it entered Shortlist and why P0 deep-read vs P1 skim), `focus_direction`
+    (reading anchor), and `content_tags` (1–2 tags from the 16 high-discrimination tags serving
+    as the backend preference-weight engine & weekly clustering bucket). `pool_rationale` and
+    `read_reason` are optional empty-allowed legacy keys and are omitted from Plan B display.
     All rows carry `triage_layer` (`shortlist` or `muted`) and optional `mute_reason`.
 8. The daily shortlist (8–10 items hard cap) contains P0 detailed-reading items, P1
    skim-reading items, at most 1–2 GitHub practice-fit candidates, and at most 1–2 product/eval arXiv papers. Do not repeat those
@@ -381,13 +384,11 @@ The daily AI PM radar should:
     reuse `aihot_summary` verbatim; for non-AIhot items, extract a concise factual
     summary. The report shows this summary for every link so the user can judge
     without opening each source.
-17. Every reading-pack item (`reading_pack_status=selected`) must carry
-    `priority_rationale` (why P0/P1/archive) and `pool_rationale` (why
-    `suggested_pool`). The daily report §2 must show both to support human
-    re-triage.
-18. All reading-pack items get `read_reason` and
-    `focus_direction`. Remaining (non-selected) links show summary + state only;
-    do not over-interpret them.
+17. Every Shortlist item (`reading_pack_status=selected`) must carry
+    `priority_rationale` (why it entered Shortlist and why P0 deep-read / P1 skim) and
+    `focus_direction` (concrete reading anchor). Plan B §2 displays only these two lines
+    under the factual summary (dropping redundant `read_reason` and `pool_rationale` lines).
+18. Remaining (non-selected) muted links show summary + state only; do not over-interpret them.
 19. For `engineering` items in the **daily** report: show summary +
     `priority_rationale` + `pool_rationale` only. Do **not** output
     additional research notes in the daily report.

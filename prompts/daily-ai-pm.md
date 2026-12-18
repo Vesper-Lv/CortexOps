@@ -106,7 +106,7 @@ Phase 1 — 从 Terminal prefetch raw 映射（禁止 sandbox curl）：
 
 每条 JSONL link object 至少包含：
 id, date, title, original_url, source_url, source_origin, source_name, source_mix_note, aihot_id, aihot_summary, aihot_summary_status, discovery_summary, codex_summary, display_summary, published_at, priority, reading_pack_status, triage_layer, mute_reason, suggested_pool, human_status, final_pool, canonical_key, duplicate_status, novelty_reason, practice_fit, reason, priority_rationale, pool_rationale, content_tags, read_reason, focus_direction。
-其中：aihot_summary 仅 AIhot API verified 条目；discovery_summary 供非 AIhot 聚合页摘要；display_summary：verified AIhot 条目等于 aihot_summary（verbatim，禁止为修「今天」而改写）；published_at 来自 raw 或 null。metadata_status、metadata_evidence、original_verification、evidence_sha256 由运行器从可信来源回执附加。original_verification.status=verified_content（含 `evidence_type=original_web_probe` 或 `source_api_evidence`）且 metadata_status=complete 时才可依 policy 入选，需核对网页标题/正文片段与发现记录是否一致。pending_metadata 保留可见且 reading_pack_status=not_selected、triage_layer=muted。reading_pack_status=selected 时 triage_layer=shortlist（硬上限 10 条），priority_rationale 与 pool_rationale 必填（各一句，供人工二次分类），content_tags 为 1-2 个内容标签数组（从 docs/ingestion-normalization.md §6 Content Tags 词表选取，如 agent、eval、2B、Vibe Coding），read_reason/focus_direction 必填。去重/保留说明只写入 novelty_reason，reason 不得复述。
+其中：aihot_summary 仅 AIhot API verified 条目；discovery_summary 供非 AIhot 聚合页摘要；display_summary：verified AIhot 条目等于 aihot_summary（verbatim，禁止为修「今天」而改写）；published_at 来自 raw 或 null。metadata_status、metadata_evidence、original_verification、evidence_sha256 由运行器从可信来源回执附加。original_verification.status=verified_content（含 `evidence_type=original_web_probe` 或 `source_api_evidence`）且 metadata_status=complete 时才可依 policy 入选，需核对网页标题/正文片段与发现记录是否一致。pending_metadata 保留可见且 reading_pack_status=not_selected、triage_layer=muted。reading_pack_status=selected 时 triage_layer=shortlist（硬上限 10 条），`priority_rationale`（合并说明入选与 P0 深读/P1 扫读理由）与 `focus_direction`（阅读锚点）必填；`pool_rationale` 与 `read_reason` 保留键位以兼容历史数据但默认置空字符串 `""` 不再展示；`content_tags` 为 1-2 个高区分度内容标签（从 docs/ingestion-normalization.md §6 的 16 个受控词表选取，服务于后台偏好权重引擎与周报趋势聚合）。去重/保留说明只写入 novelty_reason，reason 不得复述。
 
 写入规则：
 - 所有采集链接先写入 state/daily/active/YYYY-MM-DD-links.jsonl。
@@ -128,14 +128,12 @@ id, date, title, original_url, source_url, source_origin, source_name, source_mi
 - **值得试或需要警惕的 1–2 个点**：给出 1–2 个明确可试（工具/工作流/可复刻项目）或需警惕（伪需求/合规/成本/锁定风险）的判断；若与面试证明力相关，可附一句「面试切入点」。
 
 ## 2. 今日决策队列（Shortlist，上限 10 条）
-硬上限 8–10 条（绝不超过 10 条）。按阅读顺序列出 P0 详细阅读、P1 扫读和 GitHub 热门/可复刻项目（GitHub ≤ 2 条、arXiv ≤ 2 篇），不要另列为独立顶层章节。每条首行：标题、原始链接、新闻日期（`新闻日期：YYYY-MM-DD` 或 `新闻日期：未披露`，来自 published_at）、类别（P0 详细阅读 / P1 扫读 / GitHub 热门或可复刻项目）、建议池、human_status、content_tags（1-2 个）。随后：
+硬上限 8–10 条（绝不超过 10 条）。按阅读顺序列出 P0 详细阅读、P1 扫读和 GitHub 热门/可复刻项目（GitHub ≤ 2 条、arXiv ≤ 2 篇），不要另列为独立顶层章节。每条首行：标题、原始链接、新闻日期（`新闻日期：YYYY-MM-DD` 或 `新闻日期：未披露`，来自 published_at）、类别（P0 详细阅读 / P1 扫读 / GitHub 热门或可复刻项目）、建议池、human_status、content_tags（1-2 个，来自 16 个高区分度词表，服务于后台偏好权重引擎与周报聚合）。随后只保留高密度 2 项说明（不再输出冗余的「推荐阅读原因」和「分类池分类原因」）：
 - 摘要：display_summary（AIhot 直接用 aihot_summary verbatim，禁止改写摘要修「今天」）。
-- 优先级分类原因：priority_rationale（一句，说明为何 P0/P1/archive）。
-- 分类池分类原因：pool_rationale（一句，说明为何建议进入该 suggested_pool，供人工二次分类参考）。
-- 内容标签：content_tags（JSON 数组 1-2 项，写入 JSONL；report 中可写成 `标签：agent · eval`）。
-- 所有 Shortlist 条目都给「推荐阅读原因」（read_reason，一句）和「关注方向」（focus_direction，读时关注的角度）。不要再输出"读的时候看/读完判断"模板句。
+- 优先级理由：priority_rationale（一句，合并说明为何入选 Shortlist 以及为何给 P0 深读或 P1 扫读）。
+- 关注方向：focus_direction（一句，阅读锚点——点开原文时直奔哪个核心问题或数据，不要输出“读的时候看/读完判断”模板句）。
 - 若摘要 verbatim 含「今天/今日/昨天」且 published_at 已知：可加一句「摘要中的相对日期请参考新闻日期」，**不得**改写 display_summary 正文。
-- AI 自写行（早报三件套、分类原因、read_reason 等）禁止使用「今天/今日/昨天」，改用「该报道/此文/消息源日期」。
+- AI 自写行（早报三件套、优先级理由、关注方向等）禁止使用「今天/今日/昨天」，改用「该报道/此文/消息源日期」。
 "P0 详细阅读"仅用于确有深度的来源；若来源只是产品功能/发布介绍页（信息浅），降为 P1 扫读，靠摘要让用户判断，不要为凑深度而过度解读。
 
 ## 3. 静音归档层（自动折叠，供检索与周报遗珠扫描）
@@ -157,7 +155,7 @@ id, date, title, original_url, source_url, source_origin, source_name, source_mi
 - 事实、AIhot 摘要、Codex 判断分离；剩余链接以事实摘要为主，克制解读。
 - 去重/保留原因只写入 novelty_reason，并在报告中只呈现一次，reason 不复述。
 - duplicate_7d / duplicate_suppressed 只进 JSONL，不进 §3；§1 披露 excluded_remaining_7d_dup。
-- 阅读包每条必须有 priority_rationale、pool_rationale 与 content_tags（1-2 个）。
+- Shortlist 每条必须有 `priority_rationale`、`focus_direction` 与 `content_tags`（1-2 个，来自 16 个高区分度受控词表）。
 - published_at 披露新闻日期；禁止改写 verbatim 摘要修「今天」。
 - §1 方案 B 三件套标签必须精确使用：今日 3 件最值得知道的事 / 商业化 / GTM 观察 / 值得试或需要警惕的 1–2 个点。
 - §2 Shortlist 硬上限 8–10 条（绝不超过 10 条），GitHub ≤ 2 条、arXiv ≤ 2 篇；常规模型小迭代交给 `state/models/`。

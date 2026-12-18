@@ -236,10 +236,10 @@ class PlanBAndGrokGenerationTests(unittest.TestCase):
                             "novelty_reason": "",
                             "practice_fit": "high",
                             "reason": "包含一手 ARR 与定价结构拆解。",
-                            "priority_rationale": "核心商业化样本。",
-                            "pool_rationale": "适合沉淀为产品拆解。",
-                            "content_tags": ["business model", "2B"],
-                            "read_reason": "理解 2B AI 定价跃迁。",
+                            "priority_rationale": "核心商业化样本，建议 P0 精读。",
+                            "pool_rationale": "",
+                            "content_tags": ["business model", "GTM"],
+                            "read_reason": "",
                             "focus_direction": "关注按结果计费的毛利边界。",
                             "codex_summary": "高质量商业化信号。",
                         }
@@ -292,6 +292,10 @@ class PlanBAndGrokGenerationTests(unittest.TestCase):
         self.assertIn("**商业化 / GTM 观察**：", report)
         self.assertIn("**值得试或需要警惕的 1–2 个点**：", report)
         self.assertIn("## 2. 今日决策队列", report)
+        self.assertIn("优先级理由：核心商业化样本，建议 P0 精读。", report)
+        self.assertIn("关注方向：关注按结果计费的毛利边界。", report)
+        self.assertNotIn("分类池分类原因：", report)
+        self.assertNotIn("推荐阅读原因：", report)
         self.assertIn("## 3. 静音归档层", report)
         self.assertIn("<details>", report)
         self.assertIn("配置版本：" + "b" * 64, report)
@@ -307,6 +311,13 @@ class PlanBAndGrokGenerationTests(unittest.TestCase):
         self.assertEqual(by_source["grok_x"]["triage_layer"], "shortlist")
         self.assertEqual(by_source["aihot"]["triage_layer"], "muted")
         self.assertEqual(by_source["aihot"]["mute_reason"], "unverified_content")
+
+    def test_16_high_discrimination_tag_vocabulary_rejects_generic_filler_tags(self):
+        self.assertEqual(len(gen.TAGS), 16)
+        self.assertIn("GTM", gen.TAGS)
+        self.assertNotIn("LLM", gen.TAGS)
+        self.assertNotIn("Product", gen.TAGS)
+        self.assertNotIn("AI PM", gen.TAGS)
 
     def test_shortlist_hard_cap_at_10_demotes_overflow_deterministically(self):
         facts = []
