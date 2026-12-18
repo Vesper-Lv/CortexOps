@@ -80,15 +80,13 @@ Phase 1 — 从 Terminal prefetch raw 映射（禁止 sandbox curl）：
       - discovery_summary ← description（非空则 verbatim）
       - source_origin ← primary；source_mix_note ← github_search_supplement
       - aihot_id 空；aihot_summary 空；aihot_summary_status ← not_applicable
-   c. Grok X（可选双轨舆情源）：当 state/daily/active/YYYY-MM-DD-grok-x-raw.json 存在且 status==ok 时，由运行器自动并入 facts：
+   c. Grok X（已冻结，不参与每日默认跑批）：AIhot 已覆盖日常 X 广度发现；Grok X 底层能力保留用于 V2 候选池按需深度舆情验证。仅当人工显式生成且 state/daily/active/YYYY-MM-DD-grok-x-raw.json 存在且 status==ok 时，由运行器自动并入 facts：
       - original_url ← item.original_url（`https://x.com/<handle>/status/<id>`）
       - title ← item.title；discovery_summary / display_summary ← item.summary
       - source_origin ← primary；source_role ← daily_discovery；source_mix_note ← grok_x_api_supplement
       - aihot_id 空；aihot_summary 空；aihot_summary_status ← not_applicable
-      - 证据凭证为 `evidence_type=source_api_evidence`（原生 API 引文回执，无需硬爬 X 登录墙，直接具备进入 Shortlist 资格）
-      - **优先喂给方案 B 的「商业化 / GTM 观察」**；若与媒体二转报道覆盖同一事件，优先采用 X 一手作者/创始人原声观点
-      - 每日 Shortlist 建议配额：**2–3 条**（高密度商业化/产品/工程一手拆解，宁缺毋滥）
-      - 若当日 grok-x 文件缺失或为 skipped/error，静默跳过，绝不阻塞 AIhot 主日报
+      - 证据凭证为 `evidence_type=source_api_evidence`（原生 API 引文回执，无需硬爬 X 登录墙）
+      - 当存在此类补充条目时按常规价值标准评估（不设每日强制配额）；文件缺失属于常态，静默跳过，绝不阻塞 AIhot 主日报
    d. manifest status==skipped 或 raw 缺失 → 该源 **必须 skip**；§4 审计元信息写 arxiv_supplement=skipped_no_prefetch 或 github_supplement=skipped_no_prefetch。
    e. supplemental（含 Grok X）与 AIhot 经 canonical_key 去重后并入 longlist；不得伪造链接。
    f. supplemental 全部跳过时：允许 AIhot-only longlist；须在 report 审计元信息说明原因。
@@ -97,7 +95,7 @@ Phase 1 — 从 Terminal prefetch raw 映射（禁止 sandbox curl）：
 
 采集与长清单规则：
 1. AIhot 是 daily_discovery 主入口。有 supplemental raw 时评估 GitHub/arXiv 补充；**无 supplemental raw 时允许 AIhot-only longlist**，但须在 report 披露 skip 原因。
-2. 建议配比（有 supplemental raw 时）：AIhot 约 14-20 条；Grok X 一手商业化/观点（`grok_x_api_supplement`）约 4-8 条（Shortlist 建议占 2-3 条，优先喂给「商业化 / GTM 观察」）；GitHub/release 1-2 条（Shortlist ≤ 2）；arXiv 产品/Eval 1-2 篇（Shortlist ≤ 2）。若最终全部来自 AIhot，必须在审计元信息说明其他来源未补充的原因。
+2. 建议配比（有 supplemental raw 时）：AIhot（含 X 广度发现）约 14-20 条；GitHub/release 1-2 条（Shortlist ≤ 2）；arXiv 产品/Eval 1-2 篇（Shortlist ≤ 2）；Grok X 每日跑批已冻结（仅人工显式注入时按常规价值评估，不设固定配额）。若最终全部来自 AIhot，必须在审计元信息说明其他来源未补充的原因。
 3. 非 AIhot 补充来源应写入 source_mix_note，说明为什么补充进入 longlist，尤其是产品案例如何帮助建立产品思路。
 4. AIhot 条目使用 AIhot 标题作为日报标题候选；确认原始来源链接后，把 AIhot 摘要写入 aihot_summary。
 5. P0/P1、30 分钟阅读包和 GitHub 主推必须尽量指向原始来源 URL，而不是 AIhot 聚合页。

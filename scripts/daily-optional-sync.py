@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Fault-isolated runner for optional v1.1 auxiliary sync jobs.
 
-Runs Grok X dual-track prefetch, Podwise podcast sync, OpenRouter+LiteLLM model
-monitor sync, and 30d/1y raw archival. Every task is strictly optional and
-fault-isolated (ADR-007): missing credentials, timeouts, or upstream failures
-are recorded in JSON output and never block AIhot daily generation.
+Runs Podwise podcast sync, OpenRouter+LiteLLM model monitor sync, and 30d/1y
+raw archival. Grok X daily batch prefetch is frozen by default (ADR-009:
+AIhot covers daily X discovery; Grok X is reserved for V2 on-demand deep
+sentiment validation in Candidate Pools) unless explicitly opted in via
+``--enable-grok-x``. Every task is strictly optional and fault-isolated
+(ADR-007): missing credentials, timeouts, or upstream failures are recorded
+in JSON output and never block AIhot daily generation.
 """
 from __future__ import annotations
 
@@ -63,24 +66,34 @@ def run_all(
     python_bin: str = sys.executable,
     runner=subprocess.run,
     include_archive: bool = True,
+    enable_grok_x: bool = False,
 ) -> dict:
-    steps_spec = [
-        (
-            "grok_x",
-            [python_bin, str(code_root / "scripts/grok-x-prefetch.py"), "--data-root", str(data_root), "--date", date],
-            120,
-        ),
-        (
-            "podwise",
-            [python_bin, str(code_root / "scripts/podwise-sync.py"), "--data-root", str(data_root)],
-            120,
-        ),
-        (
-            "models",
-            [python_bin, str(code_root / "scripts/models-sync.py"), "--data-root", str(data_root)],
-            120,
-        ),
-    ]
+    results = []
+    steps_spec = []
+    if enable_grok_x:
+        steps_spec.append(
+            (
+                "grok_x",
+                [python_bin, str(code_root / "scripts/grok-x-prefetch.py"), "--data-root", str(data_root), "--date", date],
+                120,
+            )
+        )
+    else:
+        results.append({"name": "grok_x", "status": "frozen", "reason": "v2_on_demand_only"})
+    steps_spec.extend(
+        [
+            (
+                "podwise",
+                [python_bin, str(code_root / "scripts/podwise-sync.py"), "--data-root", str(data_root)],
+                120,
+            ),
+            (
+                "models",
+                [python_bin, str(code_root / "scripts/models-sync.py"), "--data-root", str(data_root)],
+                120,
+            ),
+        ]
+    )
     if include_archive:
         steps_spec.append(
             (
@@ -89,7 +102,6 @@ def run_all(
                 60,
             )
         )
-    results = []
     for name, cmd, timeout in steps_spec:
         script_path = Path(cmd[1])
         if not script_path.is_file():
@@ -109,12 +121,18 @@ def main(argv=None) -> int:
     parser.add_argument("--code-root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--date", default=_today_shanghai())
     parser.add_argument("--skip-archive", action="store_true")
+    parser.add_argument(
+        "--enable-grok-x",
+        action="store_true",
+        help="Explicitly run frozen Grok X prefetch for manual debugging (disabled by default per ADR-009).",
+    )
     args = parser.parse_args(argv)
     report = run_all(
         code_root=args.code_root.resolve(),
         data_root=args.data_root.resolve(),
         date=args.date,
         include_archive=not args.skip_archive,
+        enable_grok_x=args.enable_grok_x,
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0

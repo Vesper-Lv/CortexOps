@@ -25,15 +25,13 @@ class OptionalSyncAndRunnerTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def test_optional_sync_isolates_failures_and_timeouts_without_blocking(self):
+    def test_optional_sync_freezes_grok_x_by_default_and_isolates_failures(self):
         sync = load_script("daily_optional_sync", "scripts/daily-optional-sync.py")
         calls = []
 
         def fake_run(cmd, **kwargs):
             calls.append(cmd)
             script = Path(cmd[1]).name
-            if script == "grok-x-prefetch.py":
-                return SimpleNamespace(returncode=0, stdout=json.dumps({"status": "skipped", "reason": "missing_key"}), stderr="")
             if script == "podwise-sync.py":
                 raise subprocess.TimeoutExpired(cmd, 120)
             if script == "models-sync.py":
@@ -42,11 +40,35 @@ class OptionalSyncAndRunnerTests(unittest.TestCase):
 
         report = sync.run_all(code_root=CODE, data_root=self.root, date="2026-12-18", runner=fake_run)
         by_name = {s["name"]: s for s in report["steps"]}
-        self.assertEqual(by_name["grok_x"]["status"], "skipped")
+        self.assertEqual(by_name["grok_x"]["status"], "frozen")
+        self.assertEqual(by_name["grok_x"]["reason"], "v2_on_demand_only")
         self.assertEqual(by_name["podwise"]["status"], "error")
         self.assertIn("timeout", by_name["podwise"]["error"])
         self.assertEqual(by_name["models"]["status"], "error")
         self.assertEqual(by_name["raw_retention"]["status"], "ok")
+        self.assertEqual(len(calls), 3)
+        self.assertFalse(any("grok-x-prefetch.py" in str(c[1]) for c in calls))
+
+    def test_optional_sync_allows_explicit_enable_grok_x_override(self):
+        sync = load_script("daily_optional_sync", "scripts/daily-optional-sync.py")
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            script = Path(cmd[1]).name
+            if script == "grok-x-prefetch.py":
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"status": "skipped", "reason": "missing_key"}), stderr="")
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"status": "ok"}), stderr="")
+
+        report = sync.run_all(
+            code_root=CODE,
+            data_root=self.root,
+            date="2026-12-18",
+            runner=fake_run,
+            enable_grok_x=True,
+        )
+        by_name = {s["name"]: s for s in report["steps"]}
+        self.assertEqual(by_name["grok_x"]["status"], "skipped")
         self.assertEqual(len(calls), 4)
 
     def test_schedule_supports_agy_bin_and_disables_auto_update_in_plist(self):
