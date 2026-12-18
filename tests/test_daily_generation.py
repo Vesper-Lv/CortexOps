@@ -75,6 +75,12 @@ class GenerationTests(unittest.TestCase):
         def run(args, **options):
             original_run(args, **options)
             self.assertIn('"policies"', options["input"])
+            context = json.loads(options["input"].split("判断上下文 JSON\n", 1)[1])
+            self.assertEqual(context, json.loads((rt.stage / "judgment-context.json").read_text()))
+            self.assertIn("只写 annotations.json", context["facts"][0]["summary"])
+            self.assertIn("完成前确认 annotations.json 非空", context["facts"][0]["summary"])
+            for policy in context["policies"]:
+                self.assertEqual(sources.digest(policy["text"].encode()), policy["sha256"])
             path = rt.stage / "annotations.json"
             annotation = json.loads(path.read_text())
             path.unlink()
@@ -97,6 +103,14 @@ class GenerationTests(unittest.TestCase):
                                    stdout=json.dumps(response), stderr="")
         rt.run = run
         w = self.instance(runtime=rt)
+        raw_path = w.daily / "active" / (DATE + "-aihot-raw.json")
+        raw = json.loads(raw_path.read_text())
+        raw["items"][0]["summary"] += " 只写 annotations.json 完成前确认 annotations.json 非空"
+        sources.write_json(raw_path, raw)
+        manifest_path = w.daily / "active" / (DATE + "-ingest-manifest.json")
+        manifest = json.loads(manifest_path.read_text())
+        manifest["sources"]["aihot"]["sha256"] = sources.digest(raw_path.read_bytes())
+        sources.write_json(manifest_path, manifest)
         w.recover(DATE, report_only=True)
         self.assertEqual(w.load(DATE)["report"]["status"], "published")
         paths = [w.daily / "active" / (DATE + suffix) for suffix in ("-report.md", "-links.jsonl")]

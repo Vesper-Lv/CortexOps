@@ -637,13 +637,16 @@ def generate(worker, job, states, source_fingerprint):
                 raise GenerationError("model")
             provenance = publication_provenance(worker.code, active)
             diagnostic["provenance"] = provenance
-            prompt_text = _prompt(day) + "\n判断上下文 JSON\n" + json.dumps(context, ensure_ascii=False, separators=(",", ":"))
             provider = active.get("provider")
+            instructions = _prompt(day)
+            if provider == "antigravity":
+                instructions = instructions.replace("只写 annotations.json", "只返回判断 JSON，由脚本写入 annotations.json")
+                instructions = instructions.replace("完成前确认 annotations.json 非空", "完成前确认返回 JSON 非空")
+            prompt_text = instructions + "\n判断上下文 JSON\n" + json.dumps(context, ensure_ascii=False, separators=(",", ":"))
             try:
                 if provider == "antigravity":
                     schema_path = folder / "annotations-schema.json"
                     src.write_json(schema_path, annotations_schema(day))
-                    prompt_text = prompt_text.replace("只写 annotations.json", "只返回判断 JSON，由脚本写入 annotations.json").replace("完成前确认 annotations.json 非空", "完成前确认返回 JSON 非空")
                     args = worker.runtime.arguments(active, folder, schema_path=schema_path)
                     result = worker.runtime.run(
                         args,
