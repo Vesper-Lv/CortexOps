@@ -211,7 +211,7 @@ class PlanBAndGrokGenerationTests(unittest.TestCase):
                     }
                 }
 
-            def arguments(self, config, workspace, sandbox="workspace-write", prompt=None):
+            def arguments(self, config, workspace, sandbox="workspace-write", prompt=None, schema_path=None):
                 self.stage = Path(workspace)
                 self.last_prompt = prompt
                 return ["fake-agy", "--print=" + (prompt or "")]
@@ -246,10 +246,10 @@ class PlanBAndGrokGenerationTests(unittest.TestCase):
                         for fact in facts
                     ],
                 }
-                sources.write_json(self.stage / "annotations.json", annotation)
+                self.asserted_input = options["input"]
                 return SimpleNamespace(
                     returncode=0,
-                    stdout=json.dumps({"status": "SUCCESS", "response": "DONE\n"}),
+                    stdout=json.dumps({"status": "SUCCESS", "structured_output": annotation}),
                     stderr="",
                 )
 

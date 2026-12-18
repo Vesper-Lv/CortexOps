@@ -57,6 +57,57 @@ class GenerationTests(unittest.TestCase):
         return w
     def receipt(self, job):
         return {"date": job["date"], **{k: job["report"][k] for k in ("revision", "links_sha256", "report_sha256")}, "errors": [], "importedSignals": 1}
+    def test_agy_structured_response_publishes_and_failures_preserve_old_pair(self):
+        rt = FakeRuntime()
+        old_read = rt.read
+        def read():
+            state = old_read()
+            state["active"]["provider"] = "antigravity"
+            return state
+        rt.read = read
+        def arguments(config, workspace, schema_path=None):
+            rt.stage = Path(workspace)
+            self.assertEqual(json.loads(Path(schema_path).read_text())["properties"]["date"]["enum"], [DATE])
+            return ["fake-agy", "--print="]
+        rt.arguments = arguments
+        original_run = rt.run
+        issue = None
+        def run(args, **options):
+            original_run(args, **options)
+            self.assertIn('"policies"', options["input"])
+            path = rt.stage / "annotations.json"
+            annotation = json.loads(path.read_text())
+            path.unlink()
+            if issue == "date":
+                annotation["date"] = "1900-01-01"
+            elif issue == "missing":
+                annotation["items"] = []
+            elif issue == "duplicate":
+                annotation["items"] *= 2
+            elif issue == "enum":
+                annotation["items"][0]["priority"] = "invalid"
+            response = {"status": "SUCCESS", "structured_output": annotation}
+            if issue == "cli":
+                response["status"] = "ERROR"
+            elif issue == "truncated":
+                return SimpleNamespace(returncode=0, stdout='{"status":', stderr="")
+            elif issue == "malformed":
+                response["structured_output"] = '{"items":'
+            return SimpleNamespace(returncode=1 if issue == "exit" else 0,
+                                   stdout=json.dumps(response), stderr="")
+        rt.run = run
+        w = self.instance(runtime=rt)
+        w.recover(DATE, report_only=True)
+        self.assertEqual(w.load(DATE)["report"]["status"], "published")
+        paths = [w.daily / "active" / (DATE + suffix) for suffix in ("-report.md", "-links.jsonl")]
+        prior = [path.read_bytes() for path in paths]
+        for issue in ("date", "missing", "duplicate", "enum", "truncated", "malformed", "cli", "exit"):
+            with self.subTest(issue=issue):
+                w.control("retry", DATE, "report")
+                w.recover(DATE, report_only=True)
+                self.assertNotEqual(w.load(DATE)["report"]["status"], "published")
+                self.assertEqual([path.read_bytes() for path in paths], prior)
+
     def test_publishes_facts_before_marker_and_import_ack_then_reuses(self):
         w = self.instance(importer=self.receipt)
         w.recover(day=DATE, report_only=True)

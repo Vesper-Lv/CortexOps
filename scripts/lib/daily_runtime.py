@@ -76,6 +76,21 @@ def parse_agy_json(output):
     return None
 
 
+def agy_annotations(output):
+    """Decode the final CLI envelope, retaining legacy response JSON support."""
+    payload = parse_agy_json(output)
+    if not payload or payload.get("status") != "SUCCESS":
+        raise ValueError("unsuccessful CLI response")
+    result = payload.get("structured_output")
+    if result is None:
+        result = payload.get("response")
+    if isinstance(result, str):
+        result = json.loads(result)
+    if not isinstance(result, dict):
+        raise ValueError("annotations must be an object")
+    return result
+
+
 def execution_model(config, output):
     """Require the CLI to report one actual, approved model and provider."""
     provider = config.get("provider")
@@ -236,14 +251,17 @@ class Runtime:
         config["fingerprint"] = src.digest(json.dumps(config, sort_keys=True).encode())
         return config
 
-    def arguments(self, config, workspace, sandbox="workspace-write", prompt=None):
+    def arguments(self, config, workspace, sandbox="workspace-write", prompt=None, schema_path=None):
         binary = config["cli_identity"]["path"]
         if binary is None:
             raise FileNotFoundError("CLI unavailable on PATH")
         if config.get("provider") == "antigravity":
             allow = [] if sandbox == "read-only" else ["read_file(*)", "write_file(*)"]
+            permissions = {"allow": allow}
+            if schema_path is not None:
+                permissions = {"allow": [], "deny": ["read_file(*)", "write_file(*)", "command(*)", "read_url(*)", "mcp(*)"]}
             settings = json.dumps(
-                {"permissions": {"allow": allow}},
+                {"permissions": permissions},
                 separators=(",", ":"),
             )
             timeout = "90s" if sandbox == "read-only" else "900s"
@@ -261,7 +279,9 @@ class Runtime:
             ]
             if config.get("model"):
                 args += ["--model", config["model"]]
-            if prompt is not None:
+            if schema_path is not None:
+                args += ["--json-schema", str(schema_path), "--print="]
+            elif prompt is not None:
                 args.append("--print=" + prompt)
             return args
         args = [binary, "exec", "--ignore-user-config", "-C", str(workspace), "--sandbox", sandbox,

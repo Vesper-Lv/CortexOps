@@ -35,6 +35,27 @@ class RuntimeTests(unittest.TestCase):
         self.assertIsNotNone(runtime, "fingerprinted runtime must exist")
         return runtime.Runtime(self.root, cli="/tmp/fake-codex", run=self.fake_run,
                                notify=lambda message: self.notices.append(message) or {"ok": True}, **kwargs)
+    def test_structured_arguments_use_stdin_schema_and_deny_file_tools(self):
+        r = self.instance(provider="antigravity")
+        config = {"provider": "antigravity", "model": "pinned", "cli_identity": {"path": "/tmp/agy"}}
+        args = r.arguments(config, self.root, schema_path=self.root / "schema.json")
+        self.assertIn("--print=", args)
+        self.assertEqual(args[args.index("--json-schema") + 1], str(self.root / "schema.json"))
+        permissions = json.loads(args[args.index("--settings") + 1])["permissions"]
+        self.assertEqual(permissions["allow"], [])
+        self.assertIn("write_file(*)", permissions["deny"])
+
+    def test_structured_response_parsing_and_legacy_response(self):
+        annotation = {"date": "2026-12-19", "items": []}
+        for payload in ({"status": "SUCCESS", "structured_output": annotation},
+                        {"status": "SUCCESS", "response": json.dumps(annotation)}):
+            self.assertEqual(runtime.agy_annotations(json.dumps(payload)), annotation)
+        for payload in ({"status": "ERROR", "structured_output": annotation},
+                        {"status": "SUCCESS", "response": '{"date":'},
+                        {"status": "SUCCESS", "structured_output": []}):
+            with self.assertRaises(ValueError):
+                runtime.agy_annotations(json.dumps(payload))
+
     def test_initial_probe_failure_is_durable_and_notified_once(self):
         self.cli_fail = True
         r = self.instance()

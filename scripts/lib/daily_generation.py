@@ -22,7 +22,7 @@ import xml.etree.ElementTree as ET
 from . import daily_sources as src
 from . import daily_evidence as ev
 from .daily_jobs import fingerprint
-from .daily_runtime import classify_failure, clean_env, execution_model
+from .daily_runtime import agy_annotations, classify_failure, clean_env, execution_model
 
 LABELS = ("行业信号", "工程信号", "研究信号", "工作流信号", "风险提示")
 PLAN_B_LABELS = ("今日 3 件最值得知道的事", "商业化 / GTM 观察", "值得试或需要警惕的 1–2 个点")
@@ -360,6 +360,39 @@ def merge_annotations(facts, annotations, day):
     return result
 
 
+def annotations_schema(day):
+    """Mirror the existing annotations fields and enums for CLI output guidance."""
+    properties = {field: {"type": "string"} for field in sorted(ANNOTATIONS)}
+    for field, choices in ANNOTATION_ENUMS.items():
+        properties[field]["enum"] = list(choices)
+    properties["practice_fit"]["enum"] = ["high", "medium", "low", "unknown"]
+    properties["content_tags"] = {"type": "array", "minItems": 1, "maxItems": 2,
+                                  "items": {"type": "string", "enum": sorted(TAGS)}}
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["date", "briefing", "items"],
+        "properties": {
+            "date": {"type": "string", "enum": [day]},
+            "briefing": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": list(PLAN_B_LABELS),
+                "properties": {label: {"type": "string", "minLength": 1} for label in PLAN_B_LABELS},
+            },
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": sorted(ANNOTATIONS),
+                    "properties": properties,
+                },
+            },
+        },
+    }
+
+
 def _stage(worker, day, states, folder, facts):
     for relative in ("prompts/daily-ai-pm.md", "docs/source-policy.md", "docs/ingestion-normalization.md", "docs/focus-policy.md",
                      "docs/aihot-api.md", "docs/supplemental-prefetch-api.md", "scripts/verify-daily-ingest.py", "scripts/lib/daily_sources.py"):
@@ -608,9 +641,13 @@ def generate(worker, job, states, source_fingerprint):
             provider = active.get("provider")
             try:
                 if provider == "antigravity":
-                    args = worker.runtime.arguments(active, folder, prompt=prompt_text)
+                    schema_path = folder / "annotations-schema.json"
+                    src.write_json(schema_path, annotations_schema(day))
+                    prompt_text = prompt_text.replace("只写 annotations.json", "只返回判断 JSON，由脚本写入 annotations.json").replace("完成前确认 annotations.json 非空", "完成前确认返回 JSON 非空")
+                    args = worker.runtime.arguments(active, folder, schema_path=schema_path)
                     result = worker.runtime.run(
                         args,
+                        input=prompt_text,
                         cwd=folder,
                         capture_output=True,
                         text=True,
@@ -638,6 +675,12 @@ def generate(worker, job, states, source_fingerprint):
                 raise GenerationError("model")
             path = folder / "annotations.json"
             try:
+                if provider == "antigravity":
+                    try:
+                        annotations = agy_annotations(result.stdout)
+                    except (ValueError, TypeError) as exc:
+                        raise GenerationError("invalid_annotations", field="annotations") from exc
+                    src.write_json(path, annotations)
                 if path.is_symlink() or not path.is_file():
                     raise GenerationError("missing_or_oversized_annotations", field="annotations", issue="missing_or_not_regular")
                 if path.stat().st_size > 5_000_000:
