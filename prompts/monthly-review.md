@@ -20,6 +20,8 @@ kind: monthly
 - state/memory/ai-pm-7d.jsonl
 - state/daily/active/*-links.jsonl（本月）
 - state/weekly/**/*-report.md（本月，如有）
+- state/podcasts/episodes.jsonl（本月深度播客观点）
+- state/models/changelog.jsonl（本月模型格局与定价变化）
 
 必须写入的状态文件：
 - state/monthly/YYYY-MM-DD-monthly-review.md（YYYY-MM-DD = 本月 1 日，如 2026-07-01）

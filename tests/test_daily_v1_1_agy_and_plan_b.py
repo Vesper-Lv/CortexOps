@@ -383,7 +383,7 @@ class PlanBAndGrokGenerationTests(unittest.TestCase):
         self.assertEqual(xf["metadata_status"], "complete")
         self.assertIn("用量计费", xf["display_summary"])
 
-    def test_github_fetch_uses_updated_sort_created_filter_and_excludes_stale_repos(self):
+    def test_github_fetch_uses_recency_filtered_stars_sort_and_excludes_stale_repos(self):
         captured_urls = []
 
         class FakeClient:
@@ -409,8 +409,10 @@ class PlanBAndGrokGenerationTests(unittest.TestCase):
         )
         self.assertEqual(mode, "search_api")
         self.assertTrue(captured_urls)
-        self.assertIn("sort=updated", captured_urls[0])
+        self.assertIn("sort=stars", captured_urls[0])
+        self.assertIn("stars%3A%3E50", captured_urls[0])
         self.assertIn("created%3A%3E", captured_urls[0])
+        self.assertIn("pushed%3A%3E", captured_urls[0])
         saved = json.loads(body)
         names = [item["full_name"] for item in saved["items"]]
         self.assertEqual(names, ["neworg/fresh-mcp-eval"])

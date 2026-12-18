@@ -14,6 +14,8 @@ kind: weekly
 - state/memory/ai-pm-7d.jsonl
 - state/daily/active/*-links.jsonl（本周及近 7 天）
 - state/daily/active/*-report.md（本周及近 7 天，作阅读补充；JSONL 仍是主数据源）
+- state/podcasts/episodes.jsonl（近 7 天，用于 §1 趋势提炼与 §6 多源共振遗珠扫描）
+- state/models/changelog.jsonl（近 7 天模型重大异动，按需参考）
 - pools/product-inspiration.jsonl
 - pools/demo-replication.jsonl
 - pools/knowledge-gap.jsonl

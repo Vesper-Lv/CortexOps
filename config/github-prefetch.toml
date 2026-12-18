@@ -1,14 +1,14 @@
 # GitHub supplemental prefetch for daily ingest (Terminal only).
-# v1.1: stop sorting purely by historical total stars; prefer fresh, active repos
-# and filter out recurring stale mega-repos ("老面孔").
+# v1.1: filter by freshness (created_within_days + since_days) first, then rank fresh
+# candidates by stars so fast-rising new repos surface without stale mega-repos ("老面孔").
 # See docs/supplemental-prefetch-api.md
 
 [search]
-query = "topic:mcp stars:50..15000"
-sort = "updated"
+query = "topic:mcp stars:>50"
+sort = "stars"
 per_page = 15
 since_days = 7
-created_within_days = 180
+created_within_days = 90
 exclude_repos = [
   "modelcontextprotocol/servers",
   "punkpeye/awesome-mcp-servers",
