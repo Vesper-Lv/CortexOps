@@ -565,9 +565,13 @@ stale
 
 `display_summary`:
 
-Facts-only summary shown for every daily link (reading pack and remaining). For
-AIhot items, copy `aihot_summary` verbatim (do not rewrite). For non-AIhot items,
-extract a concise factual summary. No interpretation or recommendation.
+Facts-only summary shown when available. For AIhot items, copy
+`aihot_summary` verbatim. A collected record lacking a real upstream summary
+keeps `display_summary` and `aihot_summary` empty, with
+`aihot_summary_status=pending_metadata` and `metadata_status=pending`. Show its
+actual title, link and pending status in Web. Article excerpts remain in original
+verification evidence. For non-AIhot items, extract a concise factual summary.
+Keep interpretation in judgment fields.
 
 `read_reason` and `focus_direction`:
 
@@ -619,6 +623,10 @@ novelty_reason
 The daily Markdown report at `state/daily/active/YYYY-MM-DD-report.md` is a view over
 this JSONL file. It should not be the primary data source for future automation
 runs.
+
+Daily generation requires a nonblank annotation `reason`. Its `practice_fit`
+values are `high`, `medium`, `low`, and `unknown`. Use `unknown` when suitability
+was unassessed. The merge maps empty or whitespace-only strings to `unknown`.
 
 ### Weekly Report Record
 
@@ -716,13 +724,17 @@ and should clearly label them as unconfirmed.
 
 ## 4.2 Pre-Inclusion Gates
 
-Run these gates before a candidate enters the daily link list, P0/P1 selection,
-30-minute reading pack, GitHub recommendation, product pool, or daily practice.
+Keep every identifiable collected title/link record in the daily longlist and
+Web, with raw provenance and explicit pending/error metadata. Run these gates
+before P0/P1 selection, a 30-minute reading-pack proposal, GitHub recommendation,
+product-pool proposal, or daily practice. Collection visibility is independent
+of recommendation eligibility.
 
 1. URL Reachability Gate
    - Keep only reachable URLs for P0/P1 and action-oriented sections.
-   - Drop 404, broken, blocked, or unverified links unless they require manual
-     review for strategic reasons.
+   - Retain 404, broken, blocked, login-required and unverified collected records
+     for inspection and recovery, with their actual outcomes. Keep them outside
+     AI-selected reading and action recommendations while evidence is unavailable.
 
 2. 7-Day Duplicate Gate
   - Check `state/memory/ai-pm-7d.jsonl` first, then recent long-form reports
@@ -1030,3 +1042,77 @@ manual review required
 ```
 
 The user-facing workflow begins at `Inbox`, not at raw collection.
+
+### Runtime-owned publication metadata
+
+`configuration_version` is the runtime fingerprint stamped by the pipeline after model judgments have been validated. It is not an inferred content tag or a user behavior. The matching report publication records model/provider/endpoint/CLI and actual code hash under `report.provenance`; source facts and original summaries remain unchanged.
+
+
+### Source-bound content and metadata evidence
+
+The runner writes `state/daily/active/YYYY-MM-DD-evidence.json` before isolated
+model execution. Its entries bind the original URL, AIhot ID when applicable and
+raw SHA-256 to two separate evidence objects.
+
+- `metadata_status` is `complete` or `pending`. `metadata_evidence` records its
+  status, reason, actual cached fetch time, attempt count and next retry time.
+  Missing summaries may be enriched from the already validated complete selected
+  bootstrap using an exact upstream ID and matching original URL. The summary is
+  copied verbatim, with `summary_origin=current_selected_metadata`, snapshot SHA,
+  snapshot as-of time and receipt path. Missing matches remain pending with a
+  concrete unavailable reason. The optional bootstrap is read only when a fact
+  needs enrichment. An invalid or missing receipt/body clears cached enrichment
+  into an explicit unavailable outcome, preserving the collected title/link, empty
+  summary and dated raw provenance. Valid source facts continue to publication.
+  Previously enriched summaries require intact receipts on every read. No
+  historical membership is inferred from this.
+- `original_verification.status` is `verified_content`, `unverified`,
+  `transport_error`, `login_required`, `redirect_error`, `access_denied`,
+  `content_unavailable`, `rate_limit` or `server_error`. Its actual `checked_at`
+  is independent of the historical `published_at`. Receipts retain requested and
+  final URLs, page title, HTTP result, content type, redirect chain, raw response
+  and extraction hashes, bounded extracted text and a content-addressed receipt.
+  `resolution_evidence` records each attempted URL, system addresses, resolution
+  method, selected public addresses and the fixed public-DNS provider when used.
+  Resolution-only changes retain receipts without forcing another AI revision.
+- `verified_content` permits policy evaluation. Semantic disagreement between
+  the discovered title/summary and extracted original content requires downgrade
+  and an explanation. The model receives at most 4000 extracted characters per
+  item, with an explicit truncation flag. It stays inside the isolated stage.
+- `url_status=reachable` maps only from `verified_content`; other outcomes map to
+  `verification_unavailable`. `url_checked_at` is the actual check time.
+  `requires_manual_review` is true while metadata or verification is pending.
+- `evidence_sha256` binds each fact's receipt data. The report's
+  `evidence_fingerprint` changes when meaningful source/metadata/content outcomes
+  change. Identical retry outcomes retain their immutable new receipts without
+  forcing another AI revision solely for a new check timestamp. Exact manifest
+  byte identity is checked again before publication to reject concurrent changes.
+
+The explicit `scripts/daily-evidence.py` CLI can prepare pending/local metadata
+with `--prepare-only` or perform bounded public-HTTPS original probes. Each
+`--max-requests` unit is one original-URL probe with at most four requests in its
+redirect chain. The API host allowlist stays scoped to source API calls. Original
+probes validate public destinations and pin resolved addresses before every HTTPS
+request. A non-public system answer can use one HTTPS A lookup at the fixed
+`cloudflare-dns.com/dns-query` endpoint, TLS-pinned to `1.1.1.1`. The lookup is
+bounded to 16 KiB and 32 answer records, uses the existing 20-second connection
+timeout, follows no redirects and requires every returned A address to be public.
+Malformed answers and failed lookups remain explicit retryable transport errors.
+Literal non-public and local destinations are rejected before any fallback.
+Article redirects stay on the original host, its `www` variant, or the
+explicit `arxiv.org`/`export.arxiv.org` alias pair. An unknown cross-host target
+stays pending/manual and is recorded before any destination request. HTML is usable article evidence when useful text can be extracted.
+JSON/Atom API readiness continues to require its own source-specific validation.
+Aggregator permalinks and subdomains cannot satisfy original-content verification.
+Case, DNS trailing dots and `www` aliases are normalized before both initial and
+redirect aggregator checks. The receipt retains the exact requested URL.
+
+Normal recovery collects missing/due evidence before generating. Report-only
+recovery reads existing evidence without network access. An explicit job retry
+sets `retry_failed_evidence` until a bounded collection pass succeeds. That pass
+uses `retry_failed=True` to retry non-verified original outcomes, including
+static login/content/redirect failures, while reusing successful receipts.
+Source-only and report-only passes preserve the flag. Ordinary recovery keeps
+static failures for manual review. The CLI exposes the same action through
+`--retry-failed`; `--refresh` continues to recheck all outcomes. Raw source bytes, prior
+report revisions, manual decisions and publication-marker ordering are preserved.

@@ -260,6 +260,9 @@ portfolio_potential
 why_it_matches_current_stage
 ```
 
+Daily annotations may use `practice_fit=unknown` when replication suitability
+was unassessed. Only `high` and `medium` qualify for practice-fit ranking.
+
 ### Background Source Adaptation
 
 When monthly background sources are scanned under this focus rule:

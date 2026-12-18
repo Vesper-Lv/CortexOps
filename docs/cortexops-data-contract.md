@@ -62,7 +62,7 @@ YYYY-MM-DD-ingest-ready.signal
 Web 端导入时：
 
 1. 只读取 `active/` 下当天的 `*-links.jsonl` 和 `*-report.md`。
-2. 看到当天 `YYYY-MM-DD-report.md` 与 `YYYY-MM-DD-links.jsonl` 即可视为日报导入完成。
+2. 日报与 links 成对存在表示文件可供校验；受管日期必须匹配已发布版本及 SHA-256，数据库导入成功回执才表示 Web 导入完成。
 3. 不读取 `backups/`。
 4. 不把 `ingest-error` 当成成功数据。
 5. 周报和回溯优先读 Library，不依赖 Dashboard 历史残留。
@@ -106,3 +106,20 @@ display_summary
 ```
 
 如果代码与本文冲突，以本文为目标契约，随后修正代码。
+
+
+## 2026-12 daily recovery extension
+
+Runtime jobs live in state/daily/jobs/YYYY-MM-DD.json (schema_version=1); model state is state/daily/runtime.json. Web controls are command files under state/daily/control/, consumed by the worker. Historical enqueue is restricted to 2026-11-30..2026-12-13 inclusive. Source readiness, report publication and Web import are separate states. AIhot is required; missing supplements remain explicit pending repairs.
+
+The job's published revision and links/report SHA-256 values are committed last. Importers must skip a managed pair whose bytes do not match its published marker; older pairs without job metadata remain supported. Report and source JSON must preserve business date separately from generated/imported timestamps. Stable IDs protect repeated imports; human priority, reading state and final routing remain user-owned.
+
+Original AIhot raw remains unmodified. A separate YYYY-MM-DD-aihot-items.json contains normalized items for generation. Isolated replay must not update live memory/pools. All historical-reconstruction and missing-source notes must remain visible in the UI by date.
+
+Truthful usage ledger: state/usage/events.jsonl records event_id, action, report_date, entity_type/entity_id, occurred_at, recorded_at, origin (observed/historical_backfill), and evidence. Viewing is distinct from reading. Historical backfill requires evidence; present retrospective actions retain actual current action times. No generated human events.
+
+Managed publication imports use one SQLite transaction per date for report and signals, and recheck the captured revision/hashes before commit. CLI receipt acknowledges that exact revision. Default imports and exports exclude managed pairs; human feedback stays in SQLite and is never written into a hash-protected published pair. Confirmations and task completions are read from existing AuditLog records; report view/read events use the append-only usage ledger. Existing legacy pool labels remain accepted alongside product/engineering/paper, without migrating user classifications.
+
+## Per-publication runtime provenance
+
+Every managed report revision records `report.provenance`: `runtime_fingerprint`, `model`, `provider`, `endpoint`, `cli_version`, and `code_sha256`. Markdown displays these versions; each links row carries `configuration_version`. The worker captures the actual active runtime once before generation, and publication still requires that same runtime. The code hash covers the actual generation/runtime/source/job modules and daily prompt/policies. Metadata enrichment of an already generated pair preserves old revisions, judgments, facts, stable IDs and original generated_at, then publishes a new revision and reimports it; it does not rerun the model or fabricate actions.

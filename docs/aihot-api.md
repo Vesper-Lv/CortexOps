@@ -1,60 +1,57 @@
-# AIhot Public API — CortexOps 采集契约
+# AIhot API — CortexOps collection contract
 
-CortexOps 日报 automation 通过 AIhot REST API 获取 daily_discovery 主清单。
-参考上游 Skill：https://github.com/KKKKhazix/khazix-skills/blob/main/aihot/SKILL.md
+Production endpoint: https://aihot.news/api/v1. The legacy /api/public paths and aihot.virxact.com are retired. Following a 301 to the same obsolete path does not migrate the contract.
 
-## 端点选择（CortexOps 默认）
+## Live and historical acquisition
 
-日报 automation **默认不用** `/api/public/daily`（UTC 日切片成品）。
-使用滚动窗口精选池：
+- Live: GET /api/v1/items?mode=selected&window=24h&limit=50 with compression; page via page.nextCursor while page.hasMore.
+- Historical: GET /api/v1/dailies/{YYYY-MM-DD}, using its published Shanghai report window. Extract report.sections[].items, highlights and flashes, deduplicating by stable item ID. This is a historical_digest reconstruction, not the full historical selected set.
+- Original upstream JSON is retained byte-for-byte in YYYY-MM-DD-aihot-raw.json. The derived YYYY-MM-DD-aihot-items.json has a normalized items array for generation.
+- Legacy raw items remain readable. Derived data is regenerated from validated raw without refetching it.
+- An empty historical digest may be reconstructed from one complete current selected-set bootstrap, filtered by the upstream digest window (publishedAt first, disclosed discoveredAt fallback). Keep the original pages, complete receipt and hashes; reuse the bootstrap across dates. Mark historical_snapshot_reconstruction and actual fetched time. This does not establish the exact set selected at the historical time.
+- No raw selection snapshot or current repo metrics may be relabeled as an exact historical snapshot.
 
-```text
-GET /api/public/items?mode=selected&since=<ISO8601 UTC>&take=50
-```
+## Normalized item mapping
 
-`since` 默认：Asia/Shanghai 运行时「过去 24 小时」对应的 UTC ISO8601。
-需要更多条目时用 `cursor` 翻页，串行请求，遵守 600 req/min。
+| Upstream | Normalized | Final link |
+|---|---|---|
+| id | id | aihot_id |
+| summary, unchanged | summary | aihot_summary and display_summary, verbatim |
+| links.original (legacy url) | url | original_url |
+| links.aihot (legacy permalink) | source_url | source_url |
+| source.name (legacy source string) | source | source_name |
+| publishedAt, when supplied | publishedAt | published_at; null when unknown |
 
-## 强制 User-Agent
+Never invent publication timestamps, summaries, missing IDs, or user actions. Codex judgments belong in codex_summary/reason, not the source summary.
 
-`/api/public/*` 必须带浏览器 UA，裸 curl 会被拒绝：
+## Readiness and HTTP
 
-```bash
-UA="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-curl -sS -H "User-Agent: $UA" "https://aihot.virxact.com/api/public/items?mode=selected&take=5"
-```
+A curl exit status of zero means only that transport completed. API replies must satisfy the JSON contract. Redirects, HTML and invalid JSON are not ready API responses. Validate each HTTPS redirect against the configured trusted host (max three hops). 304 requires validated cache for the exact request URL. Permanent contract/auth errors require intervention; 429 and temporary errors retain next retry time and respect Retry-After. Enable compression, retain ETag/cache metadata, and avoid repeated unconditional requests.
 
-## API → CortexOps JSONL 映射
+AIhot is required for a report. GitHub/arXiv may be missing for an interim report; disclose them and keep explicit repair state. ready_for_report and all_sources_complete are distinct. A historical digest summary remains attributed to AIhot, with recovery provenance disclosed.
 
-| API 字段 | JSONL 字段 | 规则 |
-|----------|------------|------|
-| `id` | `aihot_id` | 必填（AIhot 条目） |
-| `summary` | `aihot_summary` | verbatim，禁止 agent 改写/压缩 |
-| `summary` | `display_summary` | AIhot 条目与 aihot_summary 相同 |
-| `url` | `original_url` | 一手来源 |
-| `https://aihot.virxact.com/items/{id}` | `source_url` | AIhot item 页 |
-| `source` | `source_name` | 如 OpenAI Blog |
-| `category` | 内部 category 参考 | ai-models / ai-products / industry / paper / tip |
-| `publishedAt` | `published_at` | ISO8601 |
-| — | `source_origin` | `aggregator` |
-| — | `source_role` | `daily_discovery` |
-| — | `aihot_summary_status` | `verified` |
+Official contract: https://aihot.news/openapi-v1.json
+Migration: https://aihot.news/agent?tab=api#legacy-api-migration
 
-## 禁止行为
 
-- 禁止裸 curl `https://aihot.virxact.com` 首页代替 API
-- 禁止用 ai-bot.cn 或其他聚合站内容填入 `aihot_summary`
-- 禁止无 `aihot_id` 时填写 `aihot_summary`
-- 禁止在摘要中写「AIhot 摘要称…」除非 `aihot_summary_status=verified`
+## Pending records and metadata receipts
 
-## API 不可用时的 fallback
+Historical sections, highlights and flashes with an actual ID, title and original
+link stay in the normalized items array even when summary is missing. The
+normalized summary is empty and `metadata_status=pending`; `pending_items`
+discloses those IDs. They remain visible to generation and Web.
 
-1. report 必须披露：「AIhot API 不可用，今日未生成 AIhot 长清单」
-2. 可用 Web/Chrome 或 GitHub/arXiv 补充，但不得伪造 AIhot 字段
-3. 补充条目标 `source_origin: primary` 或 `community_index`，`aihot_summary` 为空
+Reuse the validated complete local `aihot-selected-bootstrap.json` and its page
+receipts for exact-ID, matching-original-URL metadata enrichment. Attribute a
+recovered summary to current selected metadata and retain its actual cached
+fetch/as-of timestamps. The original dated raw bytes remain unchanged. The
+published v1 contract provides no per-item metadata route for these historical
+records. An unmatched item keeps its concrete pending/unavailable state.
+The optional metadata cache is consumed only for missing-summary enrichment.
+Invalid cache bodies or receipts become explicit unavailable metadata, and
+previously enriched summaries return to pending until their receipts validate.
+Collected records retain their title, original link and raw provenance.
 
-## 可选审计文件
-
-`state/daily/active/YYYY-MM-DD-aihot-raw.json` — 保存 API 响应原文，便于 provenance 审计。
-
-GitHub / arXiv supplemental raw：见 `docs/supplemental-prefetch-api.md`。
+The separate original-content check may accept useful article HTML. Its public
+HTTPS destination policy leaves the API host allowlist unchanged. A readable
+AIhot permalink remains discovery evidence. It cannot verify an original article.

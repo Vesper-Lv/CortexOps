@@ -98,14 +98,24 @@ Rules:
 
 - Daily discovery sources may enter the daily link list when they are fresh,
   reachable, and relevant.
-- AIhot is a discovery feed, not a final proof source. P0 / P1 items should
-  still be checked against the original source URL when possible.
+- AIhot is a discovery feed. P0 / P1 and reading-pack proposals require a
+  source-bound original-content receipt. Extractable content establishes current
+  retrievability. Compare its page title and excerpt with the discovered claim
+  before judging relevance and credibility.
+- Keep identifiable collected title/link records in the daily longlist and Web
+  while metadata or original verification is pending. Preserve their raw
+  provenance, empty missing summaries and concrete verification outcomes.
+  Recommendation gates determine eligibility for AI proposals. Collection
+  visibility continues through missing metadata, transport errors and login pages.
+- Original verification uses the actual current check time. A current probe or
+  selected-set metadata receipt leaves historical site availability and complete
+  historical selected membership unknown.
 - AIhot API contract (daily radar, execute in order):
-  1. Primary: `GET /api/public/items?mode=selected&since=<last_run_finished_at>&take=50`.
+  1. Primary: `GET https://aihot.news/api/v1/items?mode=selected&window=24h&limit=50` (compressed; page via page.nextCursor).
      Do not use `/api/public/daily/{UTC-date}` counts to validate selected counts.
      For AIhot items, set `display_summary` equal to the API summary verbatim.
   2. If `selected.count < 12`, expand with **new** `canonical_key` values only:
-     a. AIhot supplement: Shanghai-day `/daily` or `since` widened to 36–48h;
+     a. AIhot supplement: Shanghai-day `/api/v1/dailies/{date}` or a disclosed wider v1 window;
         exclude keys already in yesterday's `state/daily/active/*-links.jsonl`.
      b. Primary-source supplements: GitHub changelog/release, Anthropic/OpenAI
         official posts, arXiv.
