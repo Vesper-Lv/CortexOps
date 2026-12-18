@@ -9,6 +9,7 @@ import {
   saveFocusRule,
   syncFocusPolicyToDisk
 } from "@/server/services/focusRules";
+import { getLongTermSystemHealth } from "@/server/services/systemHealth";
 
 describe("v1.1 UX refinements (search dedup/cleanliness + Focus Rules write-through)", () => {
   let root = "";
@@ -133,5 +134,13 @@ describe("v1.1 UX refinements (search dedup/cleanliness + Focus Rules write-thro
 
     const reloaded = await reloadFocusPolicyFromDisk(root);
     expect(reloaded.imported).toBeGreaterThanOrEqual(1);
+  });
+
+  it("reports Grok X as frozen for V2 on-demand validation in System Health", async () => {
+    const health = await getLongTermSystemHealth(root);
+    const grok = health.sources.find((s) => s.name.includes("Grok X"));
+    expect(grok).toBeDefined();
+    expect(grok?.status).toBe("frozen");
+    expect(grok?.tier).toBe("V2 按需");
   });
 });

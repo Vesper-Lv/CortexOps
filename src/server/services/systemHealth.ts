@@ -30,8 +30,8 @@ export type AutomationHealthRow = {
 
 export type SourceHealthRow = {
   name: string;
-  tier: "必达" | "可选";
-  status: "ok" | "idle" | "warn";
+  tier: "必达" | "可选" | "V2 按需";
+  status: "ok" | "idle" | "warn" | "frozen";
   detail: string;
 };
 
@@ -61,18 +61,17 @@ export type LongTermSystemHealth = {
 async function readLatestDailyManifest(dataRoot: string): Promise<{
   date: string | null;
   sources: Record<string, { status?: string; item_count?: number }>;
-  grokXCount: number;
 }> {
   const activeDir = path.join(dataRoot, "state/daily/active");
   let files: string[] = [];
   try {
     files = await readdir(activeDir);
   } catch {
-    return { date: null, sources: {}, grokXCount: 0 };
+    return { date: null, sources: {} };
   }
   const manifests = files.filter((f) => f.endsWith("-ingest-manifest.json")).sort().reverse();
   const latestFile = manifests[0];
-  if (!latestFile) return { date: null, sources: {}, grokXCount: 0 };
+  if (!latestFile) return { date: null, sources: {} };
 
   const date = latestFile.slice(0, 10);
   const manifest = (await readState(path.join(activeDir, latestFile))) as Record<string, unknown> | null;
@@ -80,12 +79,7 @@ async function readLatestDailyManifest(dataRoot: string): Promise<{
     ? manifest.sources
     : {}) as Record<string, { status?: string; item_count?: number }>;
 
-  let grokXCount = 0;
-  const grokRaw = (await readState(path.join(activeDir, `${date}-grok-x-raw.json`))) as Record<string, unknown> | null;
-  if (grokRaw && Array.isArray(grokRaw.items)) {
-    grokXCount = grokRaw.items.length;
-  }
-  return { date, sources, grokXCount };
+  return { date, sources };
 }
 
 export async function getLongTermSystemHealth(dataRoot?: string): Promise<LongTermSystemHealth> {
@@ -165,16 +159,10 @@ export async function getLongTermSystemHealth(dataRoot?: string): Promise<LongTe
 
   const sources: SourceHealthRow[] = [
     {
-      name: "AIhot 行业发现",
+      name: "AIhot 行业发现（含 X 广度）",
       tier: "必达",
       status: aihot?.status === "ok" ? "ok" : "warn",
       detail: aihot ? `最新 ${latestManifest.date} · ${aihot.item_count ?? 0} 条` : "暂无最新预取"
-    },
-    {
-      name: "Grok X 双轨舆情",
-      tier: "可选",
-      status: latestManifest.grokXCount > 0 ? "ok" : "idle",
-      detail: latestManifest.grokXCount > 0 ? `最新 ${latestManifest.date} · ${latestManifest.grokXCount} 条 (source_api_evidence)` : "按每日定时同步，缺 Key/限流自动降级"
     },
     {
       name: "GitHub 近期新项目",
@@ -201,6 +189,12 @@ export async function getLongTermSystemHealth(dataRoot?: string): Promise<LongTe
       detail: models.snapshot
         ? `${models.snapshot.vendors.length} 厂商 ${models.snapshot.total_models} 模型 · 汇率 ${models.snapshot.fx_rate_usd_cny ?? "—"}`
         : "尚未同步 state/models/snapshot.json"
+    },
+    {
+      name: "Grok X 深度舆情（xAI）",
+      tier: "V2 按需",
+      status: "frozen",
+      detail: "已冻结（不参与每日跑批；保留底层封装，V2 候选池按需深挖产品/竞品一线口碑）"
     }
   ];
 

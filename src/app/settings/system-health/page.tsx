@@ -6,6 +6,7 @@ export const dynamic = "force-dynamic";
 const STATUS_DOT: Record<string, { label: string; cls: string }> = {
   ok: { label: "正常", cls: "bg-emerald-500/10 text-emerald-700" },
   idle: { label: "待机", cls: "bg-muted text-muted-foreground" },
+  frozen: { label: "已冻结", cls: "bg-slate-500/10 text-slate-600" },
   warn: { label: "需关注", cls: "bg-amber-500/10 text-amber-700" }
 };
 
