@@ -35,6 +35,69 @@ class RuntimeTests(unittest.TestCase):
         self.assertIsNotNone(runtime, "fingerprinted runtime must exist")
         return runtime.Runtime(self.root, cli="/tmp/fake-codex", run=self.fake_run,
                                notify=lambda message: self.notices.append(message) or {"ok": True}, **kwargs)
+    def test_structured_arguments_use_stream_schema_and_read_only_tools(self):
+        r = self.instance(provider="antigravity")
+        config = {"provider": "antigravity", "model": "pinned", "cli_identity": {"path": "/tmp/agy"}}
+        args = r.arguments(config, self.root, schema_path=self.root / "schema.json")
+        self.assertNotIn("--print=", args)
+        self.assertEqual(args[args.index("--input-format") + 1], "stream-json")
+        self.assertEqual(args[args.index("--output-format") + 1], "stream-json")
+        self.assertEqual(args[args.index("--json-schema") + 1], str(self.root / "schema.json"))
+        permissions = json.loads(args[args.index("--settings") + 1])["permissions"]
+        self.assertEqual(permissions["allow"], ["read_file(*)"])
+        self.assertIn("write_file(*)", permissions["deny"])
+
+    def test_structured_response_parsing_and_legacy_response(self):
+        annotation = {"date": "2026-12-19", "items": []}
+        for payload in ({"status": "SUCCESS", "structured_output": annotation},
+                        {"status": "SUCCESS", "response": json.dumps(annotation)}):
+            self.assertEqual(runtime.agy_annotations(json.dumps(payload)), annotation)
+        for payload in ({"status": "ERROR", "structured_output": annotation},
+                        {"status": "SUCCESS", "response": '{"date":'},
+                        {"status": "SUCCESS", "structured_output": []}):
+            with self.assertRaises(ValueError):
+                runtime.agy_annotations(json.dumps(payload))
+
+    def test_agy_metrics_only_retain_reported_numeric_counts(self):
+        empty = runtime.agy_metrics("broken")
+        self.assertEqual(empty, {"usage": None, "num_turns": None, "tool_calls": None})
+        output = json.dumps({"status": "ERROR", "usage": {"input_tokens": 100,
+            "output_tokens": 20, "cached_tokens": 40, "secret": "private"},
+            "num_turns": 3, "tool_calls": 2})
+        self.assertEqual(runtime.agy_metrics(output), {"usage": {"input_tokens": 100,
+            "output_tokens": 20, "cache_read_tokens": 40, "thinking_tokens": None, "total_tokens": None}, "num_turns": 3, "tool_calls": 2})
+        invalid = json.dumps({"status": "SUCCESS", "num_turns": True,
+            "tool_calls": -1, "usage": {"input_tokens": "100", "cached_tokens": 1}})
+        self.assertEqual(runtime.agy_metrics(invalid), {"usage": {"input_tokens": None,
+            "output_tokens": None, "cache_read_tokens": 1, "thinking_tokens": None, "total_tokens": None}, "num_turns": None, "tool_calls": None})
+
+    def test_stream_events_unpack_validate_model_and_count_tools(self):
+        annotation = {"date": "2026-12-19", "items": []}
+        result = {"status": "SUCCESS", "structured_output": annotation,
+                  "usage": {"input_tokens": 10, "output_tokens": 2, "thinking_tokens": 3,
+                            "cache_read_tokens": 4, "total_tokens": 15}, "num_turns": 2}
+        events = [{"event": "init", "init": {"model": "pinned"}},
+                  {"event": "step_update", "step_update": {"step_type": "tool", "state": "RUNNING"}},
+                  {"event": "step_update", "step_update": {"step_type": "tool", "state": "DONE"}},
+                  {"event": "step_update", "step_update": {"step_type": "text", "state": "DONE"}},
+                  {"event": "result", "result": result}]
+        output = "\n".join(json.dumps(event) for event in events)
+        self.assertEqual(runtime.parse_agy_json(output), result)
+        self.assertEqual(runtime.agy_annotations(output), annotation)
+        config = {"provider": "antigravity", "model": "pinned"}
+        self.assertEqual(runtime.execution_model(config, output), "pinned")
+        self.assertIsNone(runtime.execution_model({**config, "model": "other"}, output))
+        self.assertEqual(runtime.agy_metrics(output), {"usage": result["usage"], "num_turns": 2, "tool_calls": 1})
+        result["tool_calls"] = 0
+        output = "\n".join(json.dumps(event) for event in events)
+        self.assertEqual(runtime.agy_metrics(output)["tool_calls"], 0)
+        result["status"] = "ERROR"
+        self.assertIsNone(runtime.execution_model(config, json.dumps({"event": "result", "result": result})))
+
+    def test_default_agy_model_is_medium(self):
+        with patch.dict(runtime.os.environ, {}, clear=True):
+            self.assertEqual(self.instance(provider="antigravity").model, "gemini-4-neon-medium")
+
     def test_initial_probe_failure_is_durable_and_notified_once(self):
         self.cli_fail = True
         r = self.instance()

@@ -55,7 +55,7 @@ class AgyRuntimeTests(unittest.TestCase):
             self.root,
             cli=str(self.bin_path),
             provider="antigravity",
-            model=kwargs.pop("model", "gemini-4-neon-high"),
+            model=kwargs.pop("model", None),
             run=self.fake_run,
             notify=lambda msg: self.notices.append(msg) or {"ok": True},
             **kwargs,
@@ -67,13 +67,13 @@ class AgyRuntimeTests(unittest.TestCase):
         state = r.read()
         self.assertEqual(state["status"], "ready")
         self.assertEqual(state["active"]["provider"], "antigravity")
-        self.assertEqual(state["active"]["model"], "gemini-4-neon-high")
+        self.assertEqual(state["active"]["model"], "gemini-4-neon-medium")
         self.assertEqual(state["active"]["cli_version"], "1.6.0")
 
         probe_args, probe_kwargs = [c for c in self.calls if "--print=" in " ".join(c[0])][-1]
         self.assertIn("--output-format", probe_args)
         self.assertEqual(probe_args[probe_args.index("--output-format") + 1], "json")
-        self.assertEqual(probe_args[probe_args.index("--model") + 1], "gemini-4-neon-high")
+        self.assertEqual(probe_args[probe_args.index("--model") + 1], "gemini-4-neon-medium")
         self.assertIn("--disable-slash-commands", probe_args)
         self.assertIn("--no-server", probe_args)
         settings = json.loads(probe_args[probe_args.index("--settings") + 1])
@@ -211,7 +211,7 @@ class PlanBAndGrokGenerationTests(unittest.TestCase):
                     }
                 }
 
-            def arguments(self, config, workspace, sandbox="workspace-write", prompt=None):
+            def arguments(self, config, workspace, sandbox="workspace-write", prompt=None, schema_path=None):
                 self.stage = Path(workspace)
                 self.last_prompt = prompt
                 return ["fake-agy", "--print=" + (prompt or "")]
@@ -246,10 +246,10 @@ class PlanBAndGrokGenerationTests(unittest.TestCase):
                         for fact in facts
                     ],
                 }
-                sources.write_json(self.stage / "annotations.json", annotation)
+                self.asserted_input = options["input"]
                 return SimpleNamespace(
                     returncode=0,
-                    stdout=json.dumps({"status": "SUCCESS", "response": "DONE\n"}),
+                    stdout=json.dumps({"status": "SUCCESS", "structured_output": annotation}),
                     stderr="",
                 )
 

@@ -14,7 +14,7 @@ from . import daily_sources as src
 OPENAI_ENDPOINT = "builtin:openai-official-default"
 ANTIGRAVITY_ENDPOINT = "builtin:google-antigravity-cli"
 ENDPOINT = OPENAI_ENDPOINT
-DEFAULT_AGY_MODEL = "gemini-4-neon-high"
+DEFAULT_AGY_MODEL = "gemini-4-neon-medium"
 PROVIDERS = {
     "openai": OPENAI_ENDPOINT,
     "antigravity": ANTIGRAVITY_ENDPOINT,
@@ -53,27 +53,72 @@ def classify_failure(output):
     return "transport"
 
 
-def parse_agy_json(output):
-    """Extract the final JSON status object emitted by `agy --output-format json`."""
+def _agy_events(output):
     if not isinstance(output, str):
-        return None
-    for line in reversed(output.splitlines()):
-        stripped = line.strip()
-        if not stripped.startswith("{") or not stripped.endswith("}"):
-            continue
-        try:
-            payload = json.loads(stripped)
-        except ValueError:
-            continue
-        if isinstance(payload, dict) and "status" in payload:
-            return payload
+        return []
     try:
         payload = json.loads(output)
-        if isinstance(payload, dict) and "status" in payload:
-            return payload
     except ValueError:
-        pass
+        events = []
+        for line in output.splitlines():
+            try:
+                payload = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(payload, dict):
+                events.append(payload)
+        return events
+    return [payload] if isinstance(payload, dict) else []
+
+
+def parse_agy_json(output):
+    """Unwrap the final stream result or a legacy flat JSON status envelope."""
+    for payload in reversed(_agy_events(output)):
+        if payload.get("event") == "result":
+            result = payload.get("result")
+            return result if isinstance(result, dict) else None
+        if "status" in payload:
+            return payload
     return None
+
+
+def agy_metrics(output):
+    """Retain reported token counters and completed stream tool steps."""
+    payload = parse_agy_json(output) or {}
+    def count(value):
+        return value if type(value) is int and value >= 0 else None
+    usage = payload.get("usage")
+    counters = None
+    if isinstance(usage, dict):
+        counters = {field: count(usage.get(field)) for field in
+                    ("input_tokens", "output_tokens", "thinking_tokens", "cache_read_tokens", "total_tokens")}
+        if "cache_read_tokens" not in usage:
+            counters["cache_read_tokens"] = count(usage.get("cached_tokens"))
+    tool_calls = count(payload.get("tool_calls"))
+    if payload.get("tool_calls") is None:
+        steps = [event for event in _agy_events(output) if event.get("event") == "step_update"]
+        if steps:
+            tool_calls = 0
+            for event in steps:
+                step = event.get("step_update", event)
+                if isinstance(step, dict) and step.get("step_type") == "tool" and step.get("state") == "DONE":
+                    tool_calls += 1
+    return {"usage": counters, "num_turns": count(payload.get("num_turns")), "tool_calls": tool_calls}
+
+
+def agy_annotations(output):
+    """Decode the final CLI envelope, retaining legacy response JSON support."""
+    payload = parse_agy_json(output)
+    if not payload or payload.get("status") != "SUCCESS":
+        raise ValueError("unsuccessful CLI response")
+    result = payload.get("structured_output")
+    if result is None:
+        result = payload.get("response")
+    if isinstance(result, str):
+        result = json.loads(result)
+    if not isinstance(result, dict):
+        raise ValueError("annotations must be an object")
+    return result
 
 
 def execution_model(config, output):
@@ -86,6 +131,11 @@ def execution_model(config, output):
         model = config.get("model")
         if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,150}", model):
             return None
+        for event in _agy_events(output):
+            if event.get("event") == "init":
+                init = event.get("init")
+                if not isinstance(init, dict) or init.get("model") != model:
+                    return None
         return model
     models = {value.strip() for value in re.findall(r"(?m)^model:[ \t]*(.*)$", output)}
     providers = {value.strip() for value in re.findall(r"(?m)^provider:[ \t]*(.*)$", output)}
@@ -236,21 +286,24 @@ class Runtime:
         config["fingerprint"] = src.digest(json.dumps(config, sort_keys=True).encode())
         return config
 
-    def arguments(self, config, workspace, sandbox="workspace-write", prompt=None):
+    def arguments(self, config, workspace, sandbox="workspace-write", prompt=None, schema_path=None):
         binary = config["cli_identity"]["path"]
         if binary is None:
             raise FileNotFoundError("CLI unavailable on PATH")
         if config.get("provider") == "antigravity":
             allow = [] if sandbox == "read-only" else ["read_file(*)", "write_file(*)"]
+            permissions = {"allow": allow}
+            if schema_path is not None:
+                permissions = {"allow": ["read_file(*)"], "deny": ["write_file(*)", "command(*)", "read_url(*)", "mcp(*)"]}
             settings = json.dumps(
-                {"permissions": {"allow": allow}},
+                {"permissions": permissions},
                 separators=(",", ":"),
             )
             timeout = "90s" if sandbox == "read-only" else "900s"
             args = [
                 binary,
                 "--output-format",
-                "json",
+                "stream-json" if schema_path is not None else "json",
                 "--disable-slash-commands",
                 "--no-server",
                 "--sandbox",
@@ -261,7 +314,9 @@ class Runtime:
             ]
             if config.get("model"):
                 args += ["--model", config["model"]]
-            if prompt is not None:
+            if schema_path is not None:
+                args += ["--input-format", "stream-json", "--json-schema", str(schema_path)]
+            elif prompt is not None:
                 args.append("--print=" + prompt)
             return args
         args = [binary, "exec", "--ignore-user-config", "-C", str(workspace), "--sandbox", sandbox,

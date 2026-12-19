@@ -9,11 +9,11 @@ set -euo pipefail
 # CLI bump is automatically approved while a broken upgrade pauses safely with a Mac alert.
 #
 # Usage:
-#   ./scripts/agy-cli-upgrade.sh --data-root /Users/jiexinlv/CortexOps [--model gemini-4-neon-high] [--dry-run]
+#   ./scripts/agy-cli-upgrade.sh --data-root /Users/jiexinlv/CortexOps [--model gemini-4-neon-medium] [--dry-run]
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DATA_ROOT="${CORTEXOPS_DATA_ROOT:-$ROOT}"
-MODEL="${AGY_MODEL:-gemini-4-neon-high}"
+MODEL="${AGY_MODEL:-gemini-4-neon-medium}"
 DRY_RUN=0
 
 while [[ $# -gt 0 ]]; do

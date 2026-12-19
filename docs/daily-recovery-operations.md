@@ -68,3 +68,17 @@ launchctl kickstart gui/$(id -u)/com.cortexops.daily-recovery
 2026-12-16首版验收的真实重复执行退出0，14天发布/导入回执、数据库计数和15次生成诊断均未增加或改变；所有原有数据库行保持不变。live memory/pools未改写。导入前后数据库快照分别位于state/daily/backups/2026-12-16-before-report-import与2026-12-16-after-recovery。
 
 11/30通过完整快照中历史时间窗内3条真实数据重建，原空日报与六页原始响应保留；不能证明原历史精选成员关系。该限制已写入报告，来源完整不等于历史覆盖完全。
+
+## 日报判断输入与结构化返回
+
+生成脚本在临时目录保留完整可信事实供合并，将去冗余事实视图、此前七天去重历史、现行 prompt 与三份 policy 全文及 SHA256 版本组成判断上下文。正文片段沿用 4000 字符上限与截断披露，模型只需评估上下文。
+
+日报、周报、论文雷达与月报的代码默认模型为 `gemini-4-neon-medium`。线上 `state/daily/runtime.json` 的模型切换需合入后走既有审批流程。
+
+agy 1.6.0 结构化生成使用 `--input-format stream-json --output-format stream-json --json-schema <path>`。stdin 为单行 NDJSON `{"event":"user","message":{"content":"<prompt>"}}` 并以换行结束。最终 `event=result` 的 `result` 包含成功状态与 `structured_output`，`event=init` 提供的 `init.model` 必须与批准模型一致。旧版扁平 JSON 与 `response` 内的 JSON 继续兼容。脚本将结果写入隔离目录的 `annotations.json`，沿用事实合并、来源重验和发布门禁。Codex 调用继续兼容原文件返回路径。
+
+prompt 小于 140,000 UTF-8 字节时内联完整精简上下文。超出时保留内联 policies，将 facts 与 history 按完整记录切成每片严格小于 38,000 字节的 JSON 数组，明确列出全部分片文件名，要求一次性并行 `read_file` 读完。分片中的记录与顺序完整保留，单条记录超限或分片后 prompt 仍超限会在模型调用前失败。会话权限为 `allow=["read_file(*)"]`、`deny=["write_file(*)","command(*)","read_url(*)","mcp(*)"]`，指令限定仅读取列出的隔离分片。该权限表达式允许文件读取，文件名范围由指令约束。临时目录继续保留 `facts.json` 与 `judgment-context.json`，失败时将两份快照留在隔离数据根的私有失败诊断目录，已产生的 annotations 也保留。
+
+每次生成诊断记录实际 stdin 载荷的 UTF-8 字节数、SHA256 与实际 CLI 调用次数。agy 返回的数值 `usage.input_tokens`、`usage.output_tokens`、`usage.thinking_tokens`、`usage.cache_read_tokens`、`usage.total_tokens` 与 `num_turns` 按实际提供值记录，缺失为 null。旧版 `cached_tokens` 回退映射到 `cache_read_tokens`。缓存输入属于输入总量的子项，统计时沿用 `input_tokens`。`tool_calls` 优先使用 result 中的数值，字段缺失时统计 stream 中 `event=step_update` 且 `step_type=tool`、`state=DONE` 的事件数，没有 step_update 时为 null。失败退出与超时中可获得的计量也保留，诊断只提取这些计数。代码版本哈希覆盖生成、运行时及政策实现。
+
+历史 Freeze 继续有效。2026-12-04 的真实副本已完成本地序列化验收，53 条 facts 与 198 条 history 分为 14 片，最大 37,887 字节，prompt 为 98,628 字节。482 个受保护文件验收前后哈希一致。用户于 2026-12-19 明确授权隔离副本向 Antigravity 模型服务发送判断上下文。agy 1.6.0 / gemini-4-neon-medium 的真实端到端验收通过，14 个分片实际完整读回，结构化判断覆盖全部 53 条事实，隔离日报产生 10 条 Shortlist。53 条摘要逐字保留，受保护文件哈希一致。单次结构化生成调用、num_turns=1、tool_calls=14。usage 为 input_tokens=168469、output_tokens=26118、thinking_tokens=11645、cache_read_tokens=40170、total_tokens=194587。模型身份、JSON Schema、合并与来源重验门禁均通过。本次完成单样本功能验收，Token 节省比例和筛选质量稳定性仍需后续对照评估。
