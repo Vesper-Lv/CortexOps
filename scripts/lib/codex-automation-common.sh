@@ -112,7 +112,7 @@ run_agy_automation() {
   local prompt="$3"
   local log_file="$4"
   local scope="${5:-local}"
-  local model="${AGY_MODEL:-gemini-4-neon-high}"
+  local model="${AGY_MODEL:-gemini-4-neon-medium}"
   local settings
   if [[ "$scope" == "network" ]]; then
     settings='{"permissions":{"allow":["read_file(*)","write_file(*)","edit_file(*)","run_command(*)","search_web(*)"]}}'
@@ -182,6 +182,6 @@ run_selected_automation() {
     echo "127"
     return
   fi
-  log_automation "$log_file" "Launching: ${agy_bin} --model ${AGY_MODEL:-gemini-4-neon-high} (scope=${scope}, cwd=${root})"
+  log_automation "$log_file" "Launching: ${agy_bin} --model ${AGY_MODEL:-gemini-4-neon-medium} (scope=${scope}, cwd=${root})"
   run_agy_automation "$agy_bin" "$root" "$prompt" "$log_file" "$scope"
 }

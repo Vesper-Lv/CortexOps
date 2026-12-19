@@ -494,6 +494,45 @@ reason 必须为非空、非纯空白的字符串。practice_fit 只允许 high/
 """
 
 
+def _agy_prompt(day, context, folder):
+    instructions = _prompt(day).replace("只写 annotations.json", "只返回判断 JSON，由脚本写入 annotations.json")
+    instructions = instructions.replace("完成前确认 annotations.json 非空", "完成前确认返回 JSON 非空")
+    def prompt(view):
+        return instructions + "\n判断上下文 JSON\n" + json.dumps(view, ensure_ascii=False, separators=(",", ":"))
+    inline = prompt(context)
+    if len(inline.encode("utf-8")) < 140000:
+        return inline
+    files = {}
+    for field in ("facts", "history"):
+        chunks = []
+        chunk = []
+        size = 2  # JSON array brackets, with compact separators and no trailing newline.
+        for row in context[field]:
+            row_size = len(json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+            if row_size + 2 >= 38000:
+                raise GenerationError("context_record_too_large", field=field)
+            if size + row_size + bool(chunk) >= 38000:
+                chunks.append(chunk)
+                chunk = []
+                size = 2
+            size += row_size + bool(chunk)
+            chunk.append(row)
+        if chunk:
+            chunks.append(chunk)
+        files[field] = []
+        for index, rows in enumerate(chunks, 1):
+            name = f"{field}-chunk-{index}.json"
+            src.atomic_write(folder / name, json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+            files[field].append(name)
+    instructions = instructions.replace("本次判断上下文已完整附在本指令末尾的 JSON 中", "本次判断上下文的 policies 内联在末尾 JSON 中，facts 与 history 由列出的分片文件完整提供")
+    instructions = instructions.replace("只使用附带上下文，无需再逐文件读取。", "必须一次性并行调用 read_file 读完下列全部分片，按列表顺序合并各数组，禁止读取其他文件。无需写文件，直接返回符合 --json-schema 的结构化 JSON。")
+    view = {"date": context["date"], "policies": context["policies"], "chunk_files": files}
+    result = prompt(view)
+    if len(result.encode("utf-8")) >= 140000:
+        raise GenerationError("context_prompt_too_large")
+    return result
+
+
 def publication_provenance(code, config):
     files = ("scripts/lib/daily_generation.py", "scripts/lib/daily_jobs.py", "scripts/lib/daily_runtime.py", "scripts/lib/daily_sources.py", "scripts/lib/daily_evidence.py",
              "prompts/daily-ai-pm.md", "docs/source-policy.md", "docs/ingestion-normalization.md", "docs/focus-policy.md")
@@ -604,13 +643,17 @@ def _version_previous(worker, job):
     src.write_json(target / "publication.json", job["report"])
 
 
-def _retain_failed_annotations(directory, path, facts_snapshot, diagnostic):
+def _retain_failed_annotations(directory, path, facts_snapshot, diagnostic, context_snapshot=None):
     artifacts = diagnostic["retained_artifacts"] = {}
     try:
         directory.mkdir(mode=0o700, parents=True)
         facts_path = directory / "facts.json"
         src.atomic_write(facts_path, facts_snapshot)
         artifacts["facts"] = str(facts_path)
+        if context_snapshot is not None:
+            target = directory / "judgment-context.json"
+            src.atomic_write(target, context_snapshot)
+            artifacts["judgment_context"] = str(target)
         if not path.is_symlink() and path.is_file():
             target = directory / "annotations.json"
             with path.open("rb") as source, os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as copy:
@@ -634,114 +677,120 @@ def generate(worker, job, states, source_fingerprint):
             folder = Path(name)
             context = _stage(worker, day, states, folder, facts)
             facts_snapshot = (folder / "facts.json").read_bytes()
-            active = worker.runtime.read().get("active")
-            if not active:
-                raise GenerationError("model")
-            provenance = publication_provenance(worker.code, active)
-            diagnostic["provenance"] = provenance
-            provider = active.get("provider")
-            instructions = _prompt(day)
-            if provider == "antigravity":
-                instructions = instructions.replace("只写 annotations.json", "只返回判断 JSON，由脚本写入 annotations.json")
-                instructions = instructions.replace("完成前确认 annotations.json 非空", "完成前确认返回 JSON 非空")
-            prompt_text = instructions + "\n判断上下文 JSON\n" + json.dumps(context, ensure_ascii=False, separators=(",", ":"))
-            input_body = prompt_text.encode("utf-8")
-            diagnostic.update(input_bytes=len(input_body), input_sha256=src.digest(input_body))
+            context_snapshot = (folder / "judgment-context.json").read_bytes()
             try:
+                active = worker.runtime.read().get("active")
+                if not active:
+                    raise GenerationError("model")
+                provenance = publication_provenance(worker.code, active)
+                diagnostic["provenance"] = provenance
+                provider = active.get("provider")
                 if provider == "antigravity":
-                    schema_path = folder / "annotations-schema.json"
-                    src.write_json(schema_path, annotations_schema(day))
-                    args = worker.runtime.arguments(active, folder, schema_path=schema_path)
-                    diagnostic["cli_calls"] += 1
-                    result = worker.runtime.run(
-                        args,
-                        input=prompt_text,
-                        cwd=folder,
-                        capture_output=True,
-                        text=True,
-                        timeout=900,
-                        env=clean_env("antigravity"),
-                    )
+                    prompt_text = _agy_prompt(day, context, folder)
+                    cli_input = json.dumps({"event": "user", "message": {"content": prompt_text}}, ensure_ascii=False, separators=(",", ":")) + "\n"
                 else:
-                    args = worker.runtime.arguments(active, folder)
-                    diagnostic["cli_calls"] += 1
-                    result = worker.runtime.run(
-                        args,
-                        input=prompt_text,
-                        cwd=folder,
-                        capture_output=True,
-                        text=True,
-                        timeout=900,
-                        env=clean_env("openai"),
-                    )
-            except (OSError, subprocess.SubprocessError) as exc:
-                if provider == "antigravity":
-                    output = getattr(exc, "stdout", None)
-                    if isinstance(output, bytes):
-                        output = output.decode("utf-8", errors="replace")
-                    diagnostic.update(agy_metrics(output))
-                raise GenerationError("transport") from exc
-            if provider == "antigravity":
-                diagnostic.update(agy_metrics(result.stdout))
-            diagnostic["exit_code"] = result.returncode
-            if result.returncode:
-                raise GenerationError(classify_failure(result.stdout + result.stderr))
-            model_output = result.stdout if provider == "antigravity" else (result.stdout + "\n" + result.stderr)
-            if not execution_model(active, model_output):
-                raise GenerationError("model")
-            path = folder / "annotations.json"
-            try:
-                if provider == "antigravity":
-                    try:
-                        annotations = agy_annotations(result.stdout)
-                    except (ValueError, TypeError) as exc:
-                        raise GenerationError("invalid_annotations", field="annotations") from exc
-                    src.write_json(path, annotations)
-                if path.is_symlink() or not path.is_file():
-                    raise GenerationError("missing_or_oversized_annotations", field="annotations", issue="missing_or_not_regular")
-                if path.stat().st_size > 5_000_000:
-                    raise GenerationError("missing_or_oversized_annotations", field="annotations", issue="oversized")
+                    prompt_text = _prompt(day) + "\n判断上下文 JSON\n" + json.dumps(context, ensure_ascii=False, separators=(",", ":"))
+                    cli_input = prompt_text
+                input_body = cli_input.encode("utf-8")
+                diagnostic.update(input_bytes=len(input_body), input_sha256=src.digest(input_body))
                 try:
-                    annotations = json.loads(path.read_bytes())
-                except json.JSONDecodeError as exc:
-                    raise GenerationError("invalid_annotations", field="annotations", line=exc.lineno, column=exc.colno) from exc
-                except (ValueError, OSError) as exc:
-                    raise GenerationError("invalid_annotations", field="annotations") from exc
-                links = merge_annotations(facts, annotations, day)
-            except Exception as exc:
-                diagnostic["error_detail"] = getattr(exc, "detail", {}) or {"field": "annotations"}
-                _retain_failed_annotations(worker.daily / "failed-generation" / day / token, path, facts_snapshot, diagnostic)
+                    if provider == "antigravity":
+                        schema_path = folder / "annotations-schema.json"
+                        src.write_json(schema_path, annotations_schema(day))
+                        args = worker.runtime.arguments(active, folder, schema_path=schema_path)
+                        diagnostic["cli_calls"] += 1
+                        result = worker.runtime.run(
+                            args,
+                            input=cli_input,
+                            cwd=folder,
+                            capture_output=True,
+                            text=True,
+                            timeout=900,
+                            env=clean_env("antigravity"),
+                        )
+                    else:
+                        args = worker.runtime.arguments(active, folder)
+                        diagnostic["cli_calls"] += 1
+                        result = worker.runtime.run(
+                            args,
+                            input=cli_input,
+                            cwd=folder,
+                            capture_output=True,
+                            text=True,
+                            timeout=900,
+                            env=clean_env("openai"),
+                        )
+                except (OSError, subprocess.SubprocessError) as exc:
+                    if provider == "antigravity":
+                        output = getattr(exc, "stdout", None)
+                        if isinstance(output, bytes):
+                            output = output.decode("utf-8", errors="replace")
+                        diagnostic.update(agy_metrics(output))
+                    raise GenerationError("transport") from exc
+                if provider == "antigravity":
+                    diagnostic.update(agy_metrics(result.stdout))
+                diagnostic["exit_code"] = result.returncode
+                if result.returncode:
+                    raise GenerationError(classify_failure(result.stdout + result.stderr))
+                model_output = result.stdout if provider == "antigravity" else (result.stdout + "\n" + result.stderr)
+                if not execution_model(active, model_output):
+                    raise GenerationError("model")
+                path = folder / "annotations.json"
+                try:
+                    if provider == "antigravity":
+                        try:
+                            annotations = agy_annotations(result.stdout)
+                        except (ValueError, TypeError) as exc:
+                            raise GenerationError("invalid_annotations", field="annotations") from exc
+                        src.write_json(path, annotations)
+                    if path.is_symlink() or not path.is_file():
+                        raise GenerationError("missing_or_oversized_annotations", field="annotations", issue="missing_or_not_regular")
+                    if path.stat().st_size > 5_000_000:
+                        raise GenerationError("missing_or_oversized_annotations", field="annotations", issue="oversized")
+                    try:
+                        annotations = json.loads(path.read_bytes())
+                    except json.JSONDecodeError as exc:
+                        raise GenerationError("invalid_annotations", field="annotations", line=exc.lineno, column=exc.colno) from exc
+                    except (ValueError, OSError) as exc:
+                        raise GenerationError("invalid_annotations", field="annotations") from exc
+                    links = merge_annotations(facts, annotations, day)
+                except Exception as exc:
+                    diagnostic["error_detail"] = getattr(exc, "detail", {}) or {"field": "annotations"}
+                    raise
+                for link in links:
+                    link["configuration_version"] = provenance["runtime_fingerprint"]
+                generated_at = src.timestamp()
+                sections = annotations["briefing"] if "briefing" in annotations else annotations["directions"]
+                expected_labels = PLAN_B_LABELS if "briefing" in annotations else LABELS
+                report = render(day, generated_at, job["data_mode"], states, links, sections, provenance)
+                body = b"".join((json.dumps(row, ensure_ascii=False) + "\n").encode() for row in links)
+                report_body = report.encode()
+                # Re-verify source identity AFTER generation and before any live writes.
+                if fingerprint(src.verify(worker.root, day)) != source_fingerprint or ev.fingerprint(worker.root, day) != evidence_fingerprint or ev.receipt_fingerprint(worker.root, day) != receipt_fingerprint:
+                    raise GenerationError("source_changed")
+                if day not in report or any("**" + label + "**：" not in report for label in expected_labels) or not body:
+                    raise GenerationError("invalid_rendered_output")
+                if not worker.prepare_publication(job, active):
+                    diagnostic["status"] = "paused" if job["paused"] else job["report"]["status"]
+                    return
+                if fingerprint(src.verify(worker.root, day)) != source_fingerprint or ev.fingerprint(worker.root, day) != evidence_fingerprint or ev.receipt_fingerprint(worker.root, day) != receipt_fingerprint:
+                    raise GenerationError("source_changed")
+                _version_previous(worker, job)
+                active_path = worker.daily / "active"
+                src.atomic_write(active_path / (day + "-links.jsonl"), body)
+                src.atomic_write(active_path / (day + "-report.md"), report_body)
+                report_state = job["report"]
+                report_state.update(status="published", revision=report_state.get("revision", 0) + 1,
+                                    provenance=provenance,
+                                    source_fingerprint=source_fingerprint, evidence_fingerprint=evidence_fingerprint, generated_at=generated_at,
+                                    links_sha256=src.digest(body), report_sha256=src.digest(report_body), error=None, next_retry_at=None)
+                job["import"] = {"status": "pending", "attempts": 0}
+                worker.save(job)  # Publication marker LAST. Importers must match both hashes.
+                diagnostic["status"] = "published"
+            except Exception:
+                _retain_failed_annotations(worker.daily / "failed-generation" / day / token,
+                                           folder / "annotations.json", facts_snapshot, diagnostic, context_snapshot)
                 raise
-            for link in links:
-                link["configuration_version"] = provenance["runtime_fingerprint"]
-            generated_at = src.timestamp()
-            sections = annotations["briefing"] if "briefing" in annotations else annotations["directions"]
-            expected_labels = PLAN_B_LABELS if "briefing" in annotations else LABELS
-            report = render(day, generated_at, job["data_mode"], states, links, sections, provenance)
-            body = b"".join((json.dumps(row, ensure_ascii=False) + "\n").encode() for row in links)
-            report_body = report.encode()
-            # Re-verify source identity AFTER generation and before any live writes.
-            if fingerprint(src.verify(worker.root, day)) != source_fingerprint or ev.fingerprint(worker.root, day) != evidence_fingerprint or ev.receipt_fingerprint(worker.root, day) != receipt_fingerprint:
-                raise GenerationError("source_changed")
-            if day not in report or any("**" + label + "**：" not in report for label in expected_labels) or not body:
-                raise GenerationError("invalid_rendered_output")
-            if not worker.prepare_publication(job, active):
-                diagnostic["status"] = "paused" if job["paused"] else job["report"]["status"]
-                return
-            if fingerprint(src.verify(worker.root, day)) != source_fingerprint or ev.fingerprint(worker.root, day) != evidence_fingerprint or ev.receipt_fingerprint(worker.root, day) != receipt_fingerprint:
-                raise GenerationError("source_changed")
-            _version_previous(worker, job)
-            active_path = worker.daily / "active"
-            src.atomic_write(active_path / (day + "-links.jsonl"), body)
-            src.atomic_write(active_path / (day + "-report.md"), report_body)
-            report_state = job["report"]
-            report_state.update(status="published", revision=report_state.get("revision", 0) + 1,
-                                provenance=provenance,
-                                source_fingerprint=source_fingerprint, evidence_fingerprint=evidence_fingerprint, generated_at=generated_at,
-                                links_sha256=src.digest(body), report_sha256=src.digest(report_body), error=None, next_retry_at=None)
-            job["import"] = {"status": "pending", "attempts": 0}
-            worker.save(job)  # Publication marker LAST. Importers must match both hashes.
-            diagnostic["status"] = "published"
     except Exception as exc:
         diagnostic.update(status="failed", error_kind=getattr(exc, "kind", "generation"))
         raise

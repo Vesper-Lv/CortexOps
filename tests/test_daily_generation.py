@@ -68,14 +68,16 @@ class GenerationTests(unittest.TestCase):
         def arguments(config, workspace, schema_path=None):
             rt.stage = Path(workspace)
             self.assertEqual(json.loads(Path(schema_path).read_text())["properties"]["date"]["enum"], [DATE])
-            return ["fake-agy", "--print="]
+            return ["fake-agy", "--input-format", "stream-json"]
         rt.arguments = arguments
         original_run = rt.run
         issue = None
         def run(args, **options):
             original_run(args, **options)
-            self.assertIn('"policies"', options["input"])
-            context = json.loads(options["input"].split("判断上下文 JSON\n", 1)[1])
+            message = json.loads(options["input"])
+            self.assertEqual(message["event"], "user")
+            self.assertEqual(len(options["input"].splitlines()), 1)
+            context = json.loads(message["message"]["content"].split("判断上下文 JSON\n", 1)[1])
             self.assertEqual(context, json.loads((rt.stage / "judgment-context.json").read_text()))
             self.assertIn("只写 annotations.json", context["facts"][0]["summary"])
             self.assertIn("完成前确认 annotations.json 非空", context["facts"][0]["summary"])
@@ -100,7 +102,9 @@ class GenerationTests(unittest.TestCase):
             elif issue == "malformed":
                 response["structured_output"] = '{"items":'
             return SimpleNamespace(returncode=1 if issue == "exit" else 0,
-                                   stdout=json.dumps(response), stderr="")
+                                   stdout="\n".join(json.dumps(event) for event in (
+                                       {"event": "init", "init": {"model": "other" if issue == "model" else "pinned"}},
+                                       {"event": "result", "result": response})), stderr="")
         rt.run = run
         w = self.instance(runtime=rt)
         raw_path = w.daily / "active" / (DATE + "-aihot-raw.json")
@@ -115,12 +119,77 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(w.load(DATE)["report"]["status"], "published")
         paths = [w.daily / "active" / (DATE + suffix) for suffix in ("-report.md", "-links.jsonl")]
         prior = [path.read_bytes() for path in paths]
-        for issue in ("date", "missing", "duplicate", "enum", "truncated", "malformed", "cli", "exit"):
+        for issue in ("date", "missing", "duplicate", "enum", "truncated", "malformed", "cli", "exit", "model"):
             with self.subTest(issue=issue):
                 w.control("retry", DATE, "report")
                 w.recover(DATE, report_only=True)
                 self.assertNotEqual(w.load(DATE)["report"]["status"], "published")
                 self.assertEqual([path.read_bytes() for path in paths], prior)
+
+    def test_large_agy_context_chunks_are_complete_and_byte_bounded(self):
+        import tempfile
+        context = {"date": DATE, "policies": [{"text": "政策" * 15000}],
+                   "facts": [{"canonical_key": str(i), "summary": "事实" * 4000} for i in range(53)],
+                   "history": [{"canonical_key": str(i), "summary": "历史" * 3000} for i in range(70)]}
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            prompt = gen._agy_prompt(DATE, context, folder)
+            self.assertLess(len(prompt.encode()), 140000)
+            self.assertIn("并行", prompt)
+            for field in ("facts", "history"):
+                chunks = sorted(folder.glob(field + "-chunk-*.json"), key=lambda path: int(path.stem.rsplit("-", 1)[1]))
+                self.assertGreater(len(chunks), 1)
+                restored = []
+                for chunk in chunks:
+                    self.assertIn(chunk.name, prompt)
+                    self.assertLess(chunk.stat().st_size, 38000)
+                    restored.extend(json.loads(chunk.read_bytes()))
+                self.assertEqual(restored, context[field])
+            oversized = {**context, "facts": [{"summary": "大" * 40000}]}
+            with self.assertRaises(gen.GenerationError):
+                gen._agy_prompt(DATE, oversized, folder)
+
+    def test_large_agy_generation_reads_all_chunks_and_preserves_sources(self):
+        rt = FakeRuntime()
+        original_read = rt.read
+        def read():
+            state = original_read()
+            state["active"]["provider"] = "antigravity"
+            return state
+        rt.read = read
+        def arguments(config, workspace, schema_path=None):
+            rt.stage = Path(workspace)
+            return ["fake-agy"]
+        rt.arguments = arguments
+        original_run = rt.run
+        def run(args, **options):
+            message = json.loads(options["input"])
+            prompt = message["message"]["content"]
+            self.assertLess(len(prompt.encode()), 140000)
+            view = json.loads(prompt.split("判断上下文 JSON\n", 1)[1])
+            full = json.loads((rt.stage / "judgment-context.json").read_bytes())
+            for field in ("facts", "history"):
+                restored = []
+                for name in view["chunk_files"][field]:
+                    path = rt.stage / name
+                    self.assertLess(path.stat().st_size, 38000)
+                    restored.extend(json.loads(path.read_bytes()))
+                self.assertEqual(restored, full[field])
+            result = original_run(args, **options)
+            annotation = json.loads((rt.stage / "annotations.json").read_bytes())
+            return SimpleNamespace(returncode=0, stdout=json.dumps({"event": "result", "result":
+                {"status": "SUCCESS", "structured_output": annotation}}), stderr="")
+        rt.run = run
+        w = self.instance(runtime=rt)
+        memory = w.root / "state/memory/ai-pm-7d.jsonl"
+        sources.atomic_write(memory, b"")
+        rows = [{"canonical_key": str(i), "date": "2026-12-01", "display_summary": "去重事实" * 2000}
+                for i in range(20)]
+        sources.atomic_write(memory, "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows).encode())
+        protected = {path: path.read_bytes() for path in (memory, w.daily / "active" / (DATE + "-aihot-raw.json"))}
+        w.recover(DATE, report_only=True)
+        self.assertEqual(w.load(DATE)["report"]["status"], "published")
+        self.assertEqual({path: path.read_bytes() for path in protected}, protected)
 
     def test_attempt_metrics_include_exact_input_and_transport_failure(self):
         import subprocess
@@ -139,6 +208,9 @@ class GenerationTests(unittest.TestCase):
         self.assertIsNone(data["num_turns"])
         self.assertIsNone(data["tool_calls"])
         self.assertNotIn("private stdout", diagnostic.read_text())
+        retained = data["retained_artifacts"]
+        self.assertTrue(Path(retained["facts"]).is_file())
+        self.assertTrue(Path(retained["judgment_context"]).is_file())
 
     def test_failed_agy_exit_retains_reported_usage(self):
         class FailedAgy(FakeRuntime):
@@ -164,7 +236,7 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(data["cli_calls"], 1)
         self.assertEqual(data["num_turns"], 2)
         self.assertEqual(data["tool_calls"], 0)
-        self.assertEqual(data["usage"], {"input_tokens": 100, "output_tokens": 5, "cached_tokens": 25})
+        self.assertEqual(data["usage"], {"input_tokens": 100, "output_tokens": 5, "cache_read_tokens": 25, "thinking_tokens": None, "total_tokens": None})
         self.assertNotIn("private failure text", diagnostic.read_text())
         w.runtime.timeout = True
         previous = set((w.daily / "diagnostics" / DATE).glob("*.json"))
@@ -175,7 +247,7 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(timed_out["cli_calls"], 1)
         self.assertEqual(timed_out["num_turns"], 4)
         self.assertEqual(timed_out["usage"]["input_tokens"], 50)
-        self.assertIsNone(timed_out["usage"]["cached_tokens"])
+        self.assertIsNone(timed_out["usage"]["cache_read_tokens"])
         self.assertIsNone(timed_out["tool_calls"])
 
     def test_provenance_changes_with_runtime_implementation_and_policy(self):
@@ -302,7 +374,8 @@ class GenerationTests(unittest.TestCase):
                     output = b'{"items": [' if issue == "invalid JSON" else json.dumps(annotation).encode()
                     path.write_bytes(output)
                     facts_path = rt.stage / "facts.json"
-                    expected.update(facts=facts_path.read_bytes(), annotations=output, canonical_key=row["key"])
+                    expected.update(facts=facts_path.read_bytes(), annotations=output, canonical_key=row["key"],
+                                    judgment_context=(rt.stage / "judgment-context.json").read_bytes())
                     facts_path.write_text("modified after staging")
                     result.stdout += "\nprivate stdout sample"
                     return result
@@ -334,16 +407,18 @@ class GenerationTests(unittest.TestCase):
                 directory = w.daily / "failed-generation" / DATE / diagnostic["attempt_id"]
                 self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
                 self.assertEqual(stat.S_IMODE(diagnostic_path.stat().st_mode), 0o600)
-                for artifact in ("facts", "annotations"):
+                for artifact in ("facts", "annotations", "judgment_context"):
                     path = Path(diagnostic["retained_artifacts"][artifact])
-                    self.assertEqual(path, directory / (artifact + ".json"))
+                    self.assertEqual(path, directory / ("judgment-context.json" if artifact == "judgment_context" else artifact + ".json"))
                     self.assertEqual(path.read_bytes(), expected[artifact])
                     self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
     def test_source_mutation_during_generation_cannot_publish(self):
         rt = FakeRuntime()
         real_run = rt.run
+        expected = []
         def mutate(args, **kwargs):
             out = real_run(args, **kwargs)
+            expected.append((rt.stage / "annotations.json").read_bytes())
             active = self.root / "state/daily/active"
             with (active / (DATE + "-aihot-raw.json")).open("ab") as stream:
                 stream.write(b" ")
@@ -353,6 +428,10 @@ class GenerationTests(unittest.TestCase):
         w.recover(day=DATE, report_only=True)
         self.assertEqual(w.load(DATE)["report"]["status"], "failed")
         self.assertFalse((w.daily / "active" / (DATE + "-report.md")).exists())
+
+        diagnostic, = (w.daily / "diagnostics" / DATE).glob("*.json")
+        retained = json.loads(diagnostic.read_bytes())["retained_artifacts"]
+        self.assertEqual(Path(retained["annotations"]).read_bytes(), expected[0])
 
     def test_source_mutation_during_publication_runtime_check_cannot_publish(self):
         rt = FakeRuntime()

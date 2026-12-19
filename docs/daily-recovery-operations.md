@@ -73,8 +73,12 @@ launchctl kickstart gui/$(id -u)/com.cortexops.daily-recovery
 
 生成脚本在临时目录保留完整可信事实供合并，将去冗余事实视图、此前七天去重历史、现行 prompt 与三份 policy 全文及 SHA256 版本组成判断上下文。正文片段沿用 4000 字符上限与截断披露，模型只需评估上下文。
 
-agy 通过标准输入接收完整上下文，命令参数仅引用临时 JSON Schema 文件。会话权限设置显式拒绝文件、命令、URL 与 MCP 操作。CLI 成功状态中的 `structured_output` 优先解析，旧版 `response` 中的 JSON 继续兼容。脚本将结果写入隔离目录的 `annotations.json`，沿用事实合并、来源重验和发布门禁。Codex 调用继续兼容原文件返回路径。
+日报、周报、论文雷达与月报的代码默认模型为 `gemini-4-neon-medium`。线上 `state/daily/runtime.json` 的模型切换需合入后走既有审批流程。
 
-每次生成诊断记录发送文本的 UTF-8 字节数、SHA256 与实际 CLI 调用次数。agy 返回的数值 `usage.input_tokens`、`usage.output_tokens`、`usage.cached_tokens`、`num_turns`、`tool_calls` 按实际提供值记录，缺失为 null。缓存输入属于输入总量的子项，统计时沿用 `input_tokens`。失败退出与超时中可获得的计量也保留，诊断只提取这些计数。代码版本哈希覆盖生成、运行时及政策实现。
+agy 1.6.0 结构化生成使用 `--input-format stream-json --output-format stream-json --json-schema <path>`。stdin 为单行 NDJSON `{"event":"user","message":{"content":"<prompt>"}}` 并以换行结束。最终 `event=result` 的 `result` 包含成功状态与 `structured_output`，`event=init` 提供的 `init.model` 必须与批准模型一致。旧版扁平 JSON 与 `response` 内的 JSON 继续兼容。脚本将结果写入隔离目录的 `annotations.json`，沿用事实合并、来源重验和发布门禁。Codex 调用继续兼容原文件返回路径。
 
-本轮仅以合成数据和模拟 CLI 验证。agy 的空 `--print=` 配合标准输入、权限拒绝的实际效果、实际 usage 返回字段、真实 Token 节省比例与筛选质量均待后续授权实测。历史 Freeze 继续有效，真实日报生成及 Web 导入由后续授权启动。
+prompt 小于 140,000 UTF-8 字节时内联完整精简上下文。超出时保留内联 policies，将 facts 与 history 按完整记录切成每片严格小于 38,000 字节的 JSON 数组，明确列出全部分片文件名，要求一次性并行 `read_file` 读完。分片中的记录与顺序完整保留，单条记录超限或分片后 prompt 仍超限会在模型调用前失败。会话权限为 `allow=["read_file(*)"]`、`deny=["write_file(*)","command(*)","read_url(*)","mcp(*)"]`，指令限定仅读取列出的隔离分片。该权限表达式允许文件读取，文件名范围由指令约束。临时目录继续保留 `facts.json` 与 `judgment-context.json`，失败时将两份快照留在隔离数据根的私有失败诊断目录，已产生的 annotations 也保留。
+
+每次生成诊断记录实际 stdin 载荷的 UTF-8 字节数、SHA256 与实际 CLI 调用次数。agy 返回的数值 `usage.input_tokens`、`usage.output_tokens`、`usage.thinking_tokens`、`usage.cache_read_tokens`、`usage.total_tokens` 与 `num_turns` 按实际提供值记录，缺失为 null。旧版 `cached_tokens` 回退映射到 `cache_read_tokens`。缓存输入属于输入总量的子项，统计时沿用 `input_tokens`。`tool_calls` 优先使用 result 中的数值，字段缺失时统计 stream 中 `event=step_update` 且 `step_type=tool`、`state=DONE` 的事件数，没有 step_update 时为 null。失败退出与超时中可获得的计量也保留，诊断只提取这些计数。代码版本哈希覆盖生成、运行时及政策实现。
+
+历史 Freeze 继续有效。2026-12-04 的真实副本已完成本地序列化验收，53 条 facts 与 198 条 history 分为 14 片，最大 37,887 字节，prompt 为 98,628 字节。482 个受保护文件验收前后哈希一致。外部模型端到端调用正在等待明确的数据发送授权，真实 Token 节省比例与筛选质量待该实测评估。
