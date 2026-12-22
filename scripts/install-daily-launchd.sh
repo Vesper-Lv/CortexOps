@@ -14,7 +14,7 @@ if [[ ! -f "$PLIST_SRC" ]]; then
 fi
 
 # Patch paths for this machine
-sed "s|/Users/jiexinlv/Documents/CortexOps|${ROOT}|g" "$PLIST_SRC" >"$PLIST_DST"
+sed "s|__CORTEXOPS_ROOT__|${ROOT}|g" "$PLIST_SRC" >"$PLIST_DST"
 
 CODEX_BIN=""
 for candidate in "$(command -v codex 2>/dev/null || true)" \

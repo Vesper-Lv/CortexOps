@@ -15,7 +15,7 @@ fi
 
 mkdir -p "${ROOT}/state/weekly"
 
-sed "s|/Users/jiexinlv/Documents/CortexOps|${ROOT}|g" "$PLIST_SRC" >"$PLIST_DST"
+sed "s|__CORTEXOPS_ROOT__|${ROOT}|g" "$PLIST_SRC" >"$PLIST_DST"
 
 chmod +x "${ROOT}/scripts/codex-weekly-run.sh"
 
