@@ -16,12 +16,11 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
-import tempfile
 import tomllib
 from urllib.parse import urlsplit, urlunsplit
 
 from . import daily_sources as src
+from .http_transport import curl_request, validate_https_url
 from .podwise_client import _parse_env_file
 
 XAI_ALLOWED_HOSTS = {"api.x.ai"}
@@ -60,76 +59,22 @@ def load_xai_api_key(env_path: Path | None = None) -> str:
 
 
 def checked_xai_url(url: str) -> str:
-    parsed = urlsplit(url)
-    try:
-        port = parsed.port
-    except ValueError as exc:
-        raise src.SourceError("redirect", "invalid xAI URL port") from exc
-    if parsed.scheme != "https" or parsed.username or parsed.password or port not in (None, 443):
-        raise src.SourceError("redirect", "xAI requires credential-free HTTPS")
-    if parsed.hostname not in XAI_ALLOWED_HOSTS:
-        raise src.SourceError("redirect", f"untrusted xAI host: {parsed.hostname}")
-    if not parsed.path.startswith("/v1/"):
-        raise src.SourceError("redirect", "xAI request outside /v1/")
+    validate_https_url(url, allowed_hosts=XAI_ALLOWED_HOSTS, path_prefixes=("/v1/",), label="xAI")
     return url
 
 
 def curl_post_json(url: str, headers: dict[str, str], payload: dict) -> src.HttpResponse:
     checked_xai_url(url)
-    body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    with tempfile.TemporaryDirectory(prefix="cortexops-xai-") as name:
-        folder = Path(name)
-        header_config = folder / "request.conf"
-        payload_file = folder / "payload.json"
-        payload_file.write_bytes(body_bytes)
-        payload_file.chmod(0o600)
-        for key, value in headers.items():
-            if "\r" in key + value or "\n" in key + value:
-                raise src.SourceError("contract", "invalid request header")
-        header_config.write_text(
-            "".join("header = " + json.dumps(f"{k}: {v}") + "\n" for k, v in headers.items()),
-            encoding="utf-8",
-        )
-        header_config.chmod(0o600)
-        args = [
-            "curl",
-            "--disable",
-            "--compressed",
-            "-4",
-            "-sS",
-            "--connect-timeout",
-            "20",
-            "--max-time",
-            "90",
-            "-X",
-            "POST",
-            "--data-binary",
-            f"@{payload_file}",
-            "-D",
-            str(folder / "headers"),
-            "-o",
-            str(folder / "body"),
-            "-w",
-            "%{http_code}",
-            "--config",
-            str(header_config),
-            url,
-        ]
-        result = subprocess.run(args, capture_output=True, text=True)
-        if result.returncode:
-            raise src.SourceError("transport", f"xAI curl transport failure (exit {result.returncode})")
-        try:
-            status = int(result.stdout)
-        except ValueError as exc:
-            raise src.SourceError("transport", "xAI curl did not return HTTP status") from exc
-        response_headers: dict[str, str] = {}
-        for line in (folder / "headers").read_text(errors="replace").splitlines():
-            if line.upper().startswith("HTTP/"):
-                response_headers = {}
-            elif ":" in line:
-                k, v = line.split(":", 1)
-                response_headers[k.lower().strip()] = v.strip()
-        return src.HttpResponse(status, response_headers, (folder / "body").read_bytes(), url)
+    # Keep the original 20s connect timeout; the shared default is 15s.
+    return curl_request(
+        url,
+        headers=headers,
+        method="POST",
+        json_payload=payload,
+        connect_timeout=20,
+        max_time=90,
+        temp_prefix="cortexops-xai-",
+    )
 
 
 def normalize_x_url(url: object) -> str | None:

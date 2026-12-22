@@ -13,7 +13,7 @@ install_one() {
   local log_dir="$3"
 
   mkdir -p "${ROOT}/${log_dir}"
-  sed "s|/Users/jiexinlv/Documents/CortexOps|${ROOT}|g" "${ROOT}/${src}" >"$dst"
+  sed "s|__CORTEXOPS_ROOT__|${ROOT}|g" "${ROOT}/${src}" >"$dst"
 
   CODEX_BIN=""
   for candidate in "$(command -v codex 2>/dev/null)" "${HOME}/.local/bin/codex" "${HOME}/.npm-global/bin/codex"; do

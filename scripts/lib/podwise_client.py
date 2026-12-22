@@ -14,12 +14,11 @@ from datetime import date as Date, datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
-import subprocess
-import tempfile
 import tomllib
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 from . import daily_sources as src
+from .http_transport import curl_request, validate_https_url
 
 PODWISE_BASE_URL = "https://app.podwise.ai/api/open/v1"
 PODWISE_ALLOWED_HOSTS = {"app.podwise.ai"}
@@ -65,68 +64,13 @@ def load_podwise_token(env_path: Path | None = None) -> str:
 
 
 def checked_podwise_url(url: str) -> str:
-    parsed = urlsplit(url)
-    try:
-        port = parsed.port
-    except ValueError as exc:
-        raise src.SourceError("redirect", "invalid Podwise URL port") from exc
-    if parsed.scheme != "https" or parsed.username or parsed.password or port not in (None, 443):
-        raise src.SourceError("redirect", "Podwise requires credential-free HTTPS")
-    if parsed.hostname not in PODWISE_ALLOWED_HOSTS:
-        raise src.SourceError("redirect", f"untrusted Podwise host: {parsed.hostname}")
-    if not parsed.path.startswith("/api/open/v1/"):
-        raise src.SourceError("redirect", "Podwise request outside /api/open/v1/")
+    validate_https_url(url, allowed_hosts=PODWISE_ALLOWED_HOSTS, path_prefixes=("/api/open/v1/",), label="Podwise")
     return url
 
 
 def curl_get(url: str, headers: dict[str, str]) -> src.HttpResponse:
     checked_podwise_url(url)
-    with tempfile.TemporaryDirectory(prefix="cortexops-podwise-") as name:
-        folder = Path(name)
-        header_config = folder / "request.conf"
-        for key, value in headers.items():
-            if "\r" in key + value or "\n" in key + value:
-                raise src.SourceError("contract", "invalid request header")
-        header_config.write_text(
-            "".join("header = " + json.dumps(f"{k}: {v}") + "\n" for k, v in headers.items()),
-            encoding="utf-8",
-        )
-        header_config.chmod(0o600)
-        args = [
-            "curl",
-            "--disable",
-            "--compressed",
-            "-4",
-            "-sS",
-            "--connect-timeout",
-            "15",
-            "--max-time",
-            "45",
-            "-D",
-            str(folder / "headers"),
-            "-o",
-            str(folder / "body"),
-            "-w",
-            "%{http_code}",
-            "--config",
-            str(header_config),
-            url,
-        ]
-        result = subprocess.run(args, capture_output=True, text=True)
-        if result.returncode:
-            raise src.SourceError("transport", f"podwise curl transport failure (exit {result.returncode})")
-        try:
-            status = int(result.stdout)
-        except ValueError as exc:
-            raise src.SourceError("transport", "podwise curl did not return HTTP status") from exc
-        response_headers: dict[str, str] = {}
-        for line in (folder / "headers").read_text(errors="replace").splitlines():
-            if line.upper().startswith("HTTP/"):
-                response_headers = {}
-            elif ":" in line:
-                k, v = line.split(":", 1)
-                response_headers[k.lower().strip()] = v.strip()
-        return src.HttpResponse(status, response_headers, (folder / "body").read_bytes(), url)
+    return curl_request(url, headers=headers, method="GET", connect_timeout=15, max_time=45, temp_prefix="cortexops-podwise-")
 
 
 def _unwrap_list(payload: object, *keys: str) -> list[dict]:
@@ -408,6 +352,8 @@ def sync_podcasts(
     reference_date: Date | None = None,
     show_slugs: set[str] | None = None,
     resolve_only: bool = False,
+    since: Date | None = None,
+    max_per_show: int | None = None,
 ) -> dict:
     """Sync configured Podwise shows into `state/podcasts/episodes.jsonl`."""
     root = Path(data_root)
@@ -451,10 +397,13 @@ def sync_podcasts(
     existing_by_id = {row["id"]: row for row in existing_rows if isinstance(row, dict) and row.get("id")}
 
     lookback_days = int(sync_cfg.get("lookback_days", 14))
-    max_per_show = int(sync_cfg.get("max_episodes_per_show", 3))
+    resolved_max_per_show = int(max_per_show if max_per_show is not None else sync_cfg.get("max_episodes_per_show", 3))
     processed_only = bool(sync_cfg.get("processed_only", True))
     preferred_lang = str(sync_cfg.get("preferred_language", "zh"))
-    cutoff_dt = datetime(ref.year, ref.month, ref.day, tzinfo=timezone.utc) - timedelta(days=lookback_days)
+    if since is not None:
+        cutoff_dt = datetime(since.year, since.month, since.day, tzinfo=timezone.utc)
+    else:
+        cutoff_dt = datetime(ref.year, ref.month, ref.day, tzinfo=timezone.utc) - timedelta(days=lookback_days)
 
     raw_snapshot = {
         "date": day_str,
@@ -484,9 +433,9 @@ def sync_podcasts(
                 raw_snapshot["shows"][slug] = {"podwise_id": pid, "resolved": True}
                 continue
 
-            ep_list = api.list_podcast_episodes(pid, limit=max_per_show)
+            ep_list = api.list_podcast_episodes(pid, limit=resolved_max_per_show)
             show_raw = {"podwise_id": pid, "episodes": []}
-            for ep in ep_list[:max_per_show]:
+            for ep in ep_list[:resolved_max_per_show]:
                 seq = ep.get("seq") or ep.get("episodeSeq") or ep.get("id")
                 if seq is None:
                     continue

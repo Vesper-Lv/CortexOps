@@ -11,6 +11,11 @@ import sys
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+_SCRIPTS = Path(__file__).resolve().parent
+if str(_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS))
+from lib.daily_sources import atomic_write as _atomic_write
+
 LABELS = ("com.cortexops.daily-ai-pm", "com.cortexops.daily-recovery")
 
 
@@ -64,14 +69,6 @@ def build_jobs(args):
     return jobs
 
 
-def atomic_write(file, data):
-    file.parent.mkdir(parents=True, exist_ok=True)
-    temporary = file.with_name(file.name + "." + uuid4().hex + ".tmp")
-    temporary.write_bytes(data)
-    temporary.chmod(0o600)
-    temporary.replace(file)
-
-
 def install(args, run=subprocess.run):
     required = [args.code_root / "scripts/daily-jobs.py", args.code_root / "scripts/daily-schedule.py", args.workbench_root / "scripts/import-recovery.ts",
                 args.workbench_root / "node_modules/.bin/tsx", args.database, args.python_bin, args.node_bin, args.codex_bin]
@@ -111,7 +108,7 @@ def install(args, run=subprocess.run):
             if loaded[label]:
                 launch("bootout", domain + "/" + label)
             file = args.launch_agents / (label + ".plist")
-            atomic_write(file, plistlib.dumps(job))
+            _atomic_write(file, plistlib.dumps(job), mode=0o600)
             launch("bootstrap", domain, str(file))
             launch("enable", domain + "/" + label)
             launch("print", domain + "/" + label)
@@ -119,7 +116,7 @@ def install(args, run=subprocess.run):
                    "code_root": str(args.code_root), "workbench_root": str(args.workbench_root),
                    "codex_bin": str(args.codex_bin), "backup_dir": str(backup), "recovery_interval_seconds": 900,
                    "daily_time": "09:00 Asia/Shanghai", "model_confirmation_required": True}
-        atomic_write(marker, (json.dumps(receipt, indent=2) + "\n").encode())
+        _atomic_write(marker, (json.dumps(receipt, indent=2) + "\n").encode(), mode=0o600)
         return receipt
     except Exception:
         rollback_errors = []
@@ -139,18 +136,18 @@ def install(args, run=subprocess.run):
                 if originals[label] is None:
                     file.unlink(missing_ok=True)
                 else:
-                    atomic_write(file, originals[label])
+                    _atomic_write(file, originals[label], mode=0o600)
                     if loaded[label]:
                         restore_launch(label, "bootstrap", domain, str(file))
                         restore_launch(label, "print", domain + "/" + label)
             except OSError:
                 rollback_errors.append(label + ":restore_file")
         if rollback_errors:
-            atomic_write(marker, (json.dumps({"enabled": False, "error": "Previous service restore failed", "restore_service_errors": rollback_errors, "backup_dir": str(backup)}) + "\n").encode())
+            _atomic_write(marker, (json.dumps({"enabled": False, "error": "Previous service restore failed", "restore_service_errors": rollback_errors, "backup_dir": str(backup)}) + "\n").encode(), mode=0o600)
         elif old_marker is None:
             marker.unlink(missing_ok=True)
         else:
-            atomic_write(marker, old_marker)
+            _atomic_write(marker, old_marker, mode=0o600)
         (backup / "rollback-result.json").write_text(json.dumps({"restore_service_errors": rollback_errors}) + "\n")
         raise
 

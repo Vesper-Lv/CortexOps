@@ -9,7 +9,7 @@
   <array>
     <string>/bin/bash</string>
     <string>-lc</string>
-    <string>RUNNER=codex /Users/jiexinlv/Documents/CortexOps/scripts/daily-ingest-pipeline.sh</string>
+    <string>RUNNER=codex __CORTEXOPS_ROOT__/scripts/daily-ingest-pipeline.sh</string>
   </array>
 
   <!-- 09:00 Asia/Shanghai — adjust if Mac system TZ is not Shanghai -->
@@ -26,12 +26,12 @@
   <true/>
 
   <key>WorkingDirectory</key>
-  <string>/Users/jiexinlv/Documents/CortexOps</string>
+  <string>__CORTEXOPS_ROOT__</string>
 
   <key>StandardOutPath</key>
-  <string>/Users/jiexinlv/Documents/CortexOps/state/daily/launchd.stdout.log</string>
+  <string>__CORTEXOPS_ROOT__/state/daily/launchd.stdout.log</string>
   <key>StandardErrorPath</key>
-  <string>/Users/jiexinlv/Documents/CortexOps/state/daily/launchd.stderr.log</string>
+  <string>__CORTEXOPS_ROOT__/state/daily/launchd.stderr.log</string>
 
   <key>EnvironmentVariables</key>
   <dict>

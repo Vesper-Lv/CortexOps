@@ -13,7 +13,13 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DATA_ROOT="${CORTEXOPS_DATA_ROOT:-$ROOT}"
-MODEL="${AGY_MODEL:-gemini-4-neon-medium}"
+MODEL="${AGY_MODEL:-}"
+if [[ -z "$MODEL" ]]; then
+  MODEL="$(PYTHONPATH="$ROOT" python3 -c 'from scripts.lib.daily_runtime import DEFAULT_AGY_MODEL; print(DEFAULT_AGY_MODEL)' 2>/dev/null || true)"
+fi
+if [[ -z "$MODEL" ]]; then
+  MODEL="gemini-4-neon-medium"
+fi
 DRY_RUN=0
 
 while [[ $# -gt 0 ]]; do

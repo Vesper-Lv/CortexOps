@@ -37,6 +37,7 @@ search:
 When present, `docs/collaboration/` is the canonical local ledger (keep it
 local-only; do not push unless explicitly asked). Chat / Codex memory is
 advisory only.
+When adding HTTP/URL/DB access, reuse shared helpers (scripts/lib/http_transport.py) or src/server/services/ rather than copy-pasting or calling DB directly.
 
 ### Closure auto-trigger rule (收尾触发规则)
 

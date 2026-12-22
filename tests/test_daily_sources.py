@@ -111,7 +111,7 @@ class SourceTests(unittest.TestCase):
             Path(args[args.index("-D") + 1]).write_text("HTTP/2 200\ncontent-type: application/json\n")
             Path(args[args.index("-o") + 1]).write_bytes(b'{"items":[]}')
             return subprocess.CompletedProcess(args, 0, "200", "")
-        with patch.object(self.m.subprocess, "run", side_effect=run):
+        with patch("subprocess.run", side_effect=run):
             response = self.m.curl_transport("https://aihot.news/api/v1/items", {})
         self.assertEqual(response.body, b'{"items":[]}')
 
@@ -404,6 +404,13 @@ class SourceTests(unittest.TestCase):
         result = subprocess.run(["bash", str(scripts / "codex-daily-prefetch.sh"), self.date, "--data-root", str(self.root)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue((self.active / f"{self.date}-aihot-items.json").is_file())
+
+
+def test_atomic_write_respects_optional_mode(tmp_path):
+    module = load_module()
+    target = tmp_path / "secret.bin"
+    module.atomic_write(target, b"secret", mode=0o600)
+    assert (target.stat().st_mode & 0o777) == 0o600
 
 
 if __name__ == "__main__":

@@ -40,6 +40,7 @@
 3. **禁止串层打补丁**
    - 改动“系统重视什么 / 如何筛选路由 / 如何生成报告”必须改 `docs/*-policy.md` 与 `prompts/*.md`，不能只在前端组件里硬编码兜底。
    - 改动纯 UI 布局或交互时，不得顺手改 Schema、Prompt 或后端采集脚本。
+   - UI 页面（page.tsx）、布局（layout.tsx）与组件（src/components/*）禁止直接导入 @/server/db，所有数据库读写必须经由 src/server/services/ 调用（Server Actions 亦须经由 services/ 转发）。
 4. **严守输入面与失败隔离**
    - Web 导入器只扫描 `state/daily/active/`，**绝不扫描** `state/daily/backups/`，也绝不把 `*-ingest-error.*` 当成成功数据导入。
    - 禁止重新生成旧 TOML 自动化快照；`prompts/*.md` 是终端运行器的唯一提示词真相源。

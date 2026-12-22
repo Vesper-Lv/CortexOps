@@ -40,6 +40,16 @@ resolve_agy_bin() {
   fi
 }
 
+default_agy_model() {
+  local root="$1"
+  local model
+  model="$(PYTHONPATH="$root" python3 -c 'from scripts.lib.daily_runtime import DEFAULT_AGY_MODEL; print(DEFAULT_AGY_MODEL)' 2>/dev/null || true)"
+  if [[ -z "$model" ]]; then
+    model="gemini-4-neon-medium"
+  fi
+  echo "$model"
+}
+
 resolve_codex_bin() {
   local bin="${CODEX_BIN:-}"
   if [[ -n "$bin" ]]; then
@@ -81,8 +91,9 @@ build_prompt_with_header() {
   local report_date="$2"
   local target_rel="$3"
   local prompt_path="$4"
+  local context_path="${5:-}"
 
-  RUN_DATE="$run_date" REPORT_DATE="$report_date" TARGET_REL="$target_rel" PROMPT_PATH="$prompt_path" python3 - <<'PY'
+  CONTEXT_PATH="$context_path" RUN_DATE="$run_date" REPORT_DATE="$report_date" TARGET_REL="$target_rel" PROMPT_PATH="$prompt_path" python3 - <<'PY'
 import os
 from pathlib import Path
 
@@ -102,6 +113,9 @@ header = f"""【运行指令 — 优先于下文占位符】
 - 禁止写到 state/daily/、仓库根目录、或用运行日代替上述日期。
 
 """
+context_path = os.environ.get("CONTEXT_PATH")
+if context_path:
+    header += f"- 预聚合上下文路径：{context_path}\n\n"
 print(header + base)
 PY
 }
@@ -112,7 +126,7 @@ run_agy_automation() {
   local prompt="$3"
   local log_file="$4"
   local scope="${5:-local}"
-  local model="${AGY_MODEL:-gemini-4-neon-medium}"
+  local model="${AGY_MODEL:-$(default_agy_model "$root")}"
   local settings
   if [[ "$scope" == "network" ]]; then
     settings='{"permissions":{"allow":["read_file(*)","write_file(*)","edit_file(*)","run_command(*)","search_web(*)"]}}'
@@ -166,11 +180,11 @@ run_selected_automation() {
     local codex_bin
     codex_bin="$(resolve_codex_bin || true)"
     if [[ -z "$codex_bin" ]]; then
-      log_automation "$log_file" "WARN: codex CLI not found — configure CODEX_BIN or use default AUTOMATION_ENGINE=antigravity"
+      log_automation "$log_file" "WARN: codex CLI not found — configure CODEX_BIN or use default AUTOMATION_ENGINE=antigravity" >&2
       echo "127"
       return
     fi
-    log_automation "$log_file" "Launching: ${codex_bin} exec (workspace-write, cwd=${root})"
+    log_automation "$log_file" "Launching: ${codex_bin} exec (workspace-write, cwd=${root})" >&2
     run_codex_automation "$codex_bin" "$root" "$prompt" "$log_file"
     return
   fi
@@ -178,10 +192,35 @@ run_selected_automation() {
   local agy_bin
   agy_bin="$(resolve_agy_bin || true)"
   if [[ -z "$agy_bin" ]]; then
-    log_automation "$log_file" "WARN: agy CLI not found — install via 'brew install --cask antigravity-cli' or configure AGY_BIN"
+    log_automation "$log_file" "WARN: agy CLI not found — install via 'brew install --cask antigravity-cli' or configure AGY_BIN" >&2
     echo "127"
     return
   fi
-  log_automation "$log_file" "Launching: ${agy_bin} --model ${AGY_MODEL:-gemini-4-neon-medium} (scope=${scope}, cwd=${root})"
+  log_automation "$log_file" "Launching: ${agy_bin} --model ${AGY_MODEL:-$(default_agy_model "$root")} (scope=${scope}, cwd=${root})" >&2
   run_agy_automation "$agy_bin" "$root" "$prompt" "$log_file" "$scope"
+}
+
+# Shared period preparation keeps weekly and monthly degradation identical.
+prepare_period_context() {
+  local root="$1"
+  local state_dir="$2"
+  local kind="$3"
+  local report_date="$4"
+  local log_file="$5"
+  local context_file="$6"
+  local workbench_dir="${WORKBENCH_DIR:-${root}/../CortexOps-web-workbench}"
+  local snapshot_file="${state_dir}/feedback/${kind}-${report_date}-snapshot.json"
+
+  mkdir -p "${state_dir}/feedback"
+  if [[ -f "${workbench_dir}/scripts/export-feedback-snapshot.ts" ]] && command -v npx >/dev/null 2>&1; then
+    if ! (cd "$workbench_dir" && npx --no-install tsx scripts/export-feedback-snapshot.ts \
+      --kind "$kind" --date "$report_date" --out "$snapshot_file") >>"$log_file" 2>&1; then
+      log_automation "$log_file" "WARN: feedback snapshot export failed, continuing with available snapshot evidence"
+    fi
+  else
+    log_automation "$log_file" "WARN: feedback snapshot exporter unavailable, continuing without fresh export"
+  fi
+  python3 "${root}/scripts/prepare-period-context.py" \
+    --root "$root" --kind "$kind" --date "$report_date" \
+    --feedback-snapshot "$snapshot_file" --out "$context_file"
 }
