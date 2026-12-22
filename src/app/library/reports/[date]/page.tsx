@@ -1,74 +1,33 @@
 import Link from "next/link";
 import type { Route } from "next";
 import { FivePartSummary } from "@/components/dashboard/five-part-summary";
-import { LegacyPractice } from "@/components/dashboard/legacy-practice";
-import { getLegacyDailyPractice } from "@/server/services/dailyPractice";
 import { ReadingPack } from "@/components/dashboard/reading-pack";
 import { getDailyPageData } from "@/server/services/dailyView";
-import { getDailyReportDetail } from "@/server/services/reports";
-import type { PracticeOption } from "@/server/importers/dailyReportParser";
+import { getDailyReportDetail, listDailyReportSignals } from "@/server/services/reports";
 import { listReportTasks } from "@/server/services/tasks";
-import { prisma } from "@/server/db";
 import { readUsageEvents, validDate } from "@/server/services/dailyRecovery";
 import { RetrospectivePanel } from "@/components/library/retrospective-panel";
-import { parseSignalRaw, pickSummary } from "@/server/signalRaw";
 
 export const dynamic = "force-dynamic";
 
 type PageProps = { params: Promise<{ date: string }> };
 
-function ReadOnlyPractices({ practices }: { practices: PracticeOption[] }) {
-  return (
-    <ul className="flex flex-col gap-3">
-      {practices.map((p) => (
-        <li key={p.index} className="rounded-md border border-border bg-surface p-4">
-          <p className="text-xs text-muted-foreground">练习 {p.index + 1}</p>
-          <h4 className="mt-1 text-base font-semibold text-foreground">{p.title}</h4>
-          {p.body ? (
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">{p.body}</p>
-          ) : null}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 export default async function DailyReportDetailPage({ params }: PageProps) {
   const { date } = await params;
   validDate(date);
-  const [report, pageData, legacyPractice] = await Promise.all([
+  const [report, pageData] = await Promise.all([
     getDailyReportDetail(date),
-    getDailyPageData(date),
-    getLegacyDailyPractice(date)
+    getDailyPageData(date)
   ]);
 
   const hasReport = report?.kind === "daily";
-  const signals = hasReport ? (await prisma.signal.findMany({
-    where: { stream: "daily", date },
-    orderBy: { sourceLine: "asc" },
-    select: { id: true, title: true, originalUrl: true, sourceUrl: true, aihotSummary: true, reason: true, rawJson: true, finalPool: true, suggestedPool: true, humanStatus: true }
-  })).map(({ rawJson, aihotSummary, reason, ...signal }) => {
-    const raw = parseSignalRaw(rawJson);
-    const metadataPending = raw.metadataStatus === "pending" || raw.summaryStatus === "pending_metadata";
-    return {
-      ...signal,
-      displaySummary: metadataPending ? "" : pickSummary(raw, aihotSummary, null),
-      reason,
-      metadataPending,
-      sourceStatus: raw.sourceStatus ?? "unverified",
-      sourceReason: raw.sourceReason,
-      sourceCheckedAt: raw.sourceCheckedAt,
-      historicalLimitation: raw.historicalLimitation
-    };
-  }) : [];
+  const signals = hasReport ? await listDailyReportSignals(date) : [];
   const tasks = hasReport ? await listReportTasks(date) : [];
   const read = hasReport && (await readUsageEvents(process.cwd())).some((e) => e.report_date === date && e.action === "read");
   const readingPack = pageData?.view.readingPack ?? [];
   const fivePart = hasReport ? report.fivePart : [];
-  const practices = hasReport ? report.practices.filter(({ index }) => index !== legacyPractice?.index) : [];
   const hasAnything =
     hasReport ||
-    legacyPractice ||
     readingPack.length > 0 ||
     fivePart.some((s) => s.content.trim().length > 0);
 
@@ -106,11 +65,6 @@ export default async function DailyReportDetailPage({ params }: PageProps) {
 
       {hasReport && <RetrospectivePanel date={date} signals={signals} tasks={tasks} read={read} />}
 
-      {(legacyPractice || practices.length > 0) && <div>
-        <h3 className="mb-3 text-xl font-semibold text-foreground">练习（只读）</h3>
-        {legacyPractice && <LegacyPractice practice={legacyPractice} />}
-        {practices.length > 0 && <ReadOnlyPractices practices={practices} />}
-      </div>}
 
       <div>
         <h3 className="mb-3 text-xl font-semibold text-foreground">阅读包（只读）</h3>
