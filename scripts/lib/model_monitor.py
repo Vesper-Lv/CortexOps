@@ -16,12 +16,10 @@ from datetime import date as Date, datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
-import subprocess
-import tempfile
 import tomllib
-from urllib.parse import urlsplit
 
 from . import daily_sources as src
+from .http_transport import curl_request, validate_https_url
 
 ALLOWED_HOSTS = {
     "openrouter.ai",
@@ -33,67 +31,14 @@ NOISE_SUFFIXES = (":free", ":extended", ":nitro", ":floor", ":online", ":beta", 
 
 
 def checked_monitor_url(url: str) -> str:
-    parsed = urlsplit(url)
-    try:
-        port = parsed.port
-    except ValueError as exc:
-        raise src.SourceError("redirect", "invalid model monitor URL port") from exc
-    if parsed.scheme != "https" or parsed.username or parsed.password or port not in (None, 443):
-        raise src.SourceError("redirect", "model monitor requires credential-free HTTPS")
-    if parsed.hostname not in ALLOWED_HOSTS:
-        raise src.SourceError("redirect", f"untrusted model monitor host: {parsed.hostname}")
+    validate_https_url(url, allowed_hosts=ALLOWED_HOSTS, label="model monitor")
     return url
 
 
 def curl_get(url: str, headers: dict[str, str] | None = None) -> src.HttpResponse:
     checked_monitor_url(url)
     req_headers = {"User-Agent": "CortexOps/1.0", "Accept": "application/json", **(headers or {})}
-    with tempfile.TemporaryDirectory(prefix="cortexops-models-") as name:
-        folder = Path(name)
-        header_config = folder / "request.conf"
-        for key, value in req_headers.items():
-            if "\r" in key + value or "\n" in key + value:
-                raise src.SourceError("contract", "invalid request header")
-        header_config.write_text(
-            "".join("header = " + json.dumps(f"{k}: {v}") + "\n" for k, v in req_headers.items()),
-            encoding="utf-8",
-        )
-        header_config.chmod(0o600)
-        args = [
-            "curl",
-            "--disable",
-            "--compressed",
-            "-4",
-            "-sS",
-            "--connect-timeout",
-            "15",
-            "--max-time",
-            "60",
-            "-D",
-            str(folder / "headers"),
-            "-o",
-            str(folder / "body"),
-            "-w",
-            "%{http_code}",
-            "--config",
-            str(header_config),
-            url,
-        ]
-        result = subprocess.run(args, capture_output=True, text=True)
-        if result.returncode:
-            raise src.SourceError("transport", f"model monitor curl failure (exit {result.returncode})")
-        try:
-            status = int(result.stdout)
-        except ValueError as exc:
-            raise src.SourceError("transport", "curl did not return HTTP status") from exc
-        response_headers: dict[str, str] = {}
-        for line in (folder / "headers").read_text(errors="replace").splitlines():
-            if line.upper().startswith("HTTP/"):
-                response_headers = {}
-            elif ":" in line:
-                k, v = line.split(":", 1)
-                response_headers[k.lower().strip()] = v.strip()
-        return src.HttpResponse(status, response_headers, (folder / "body").read_bytes(), url)
+    return curl_request(url, headers=req_headers, method="GET", connect_timeout=15, max_time=60, temp_prefix="cortexops-models-")
 
 
 def _to_float(value: object) -> float | None:

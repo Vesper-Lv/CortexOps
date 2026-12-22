@@ -13,17 +13,27 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import subprocess
+import sys
 import tempfile
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo
 
+try:
+    from .http_transport import HttpResponse, SourceError, curl_request, validate_https_url
+except ImportError:  # loaded as a standalone file by tests
+    _lib_dir = str(Path(__file__).resolve().parent)
+    if _lib_dir not in sys.path:
+        sys.path.insert(0, _lib_dir)
+    from http_transport import HttpResponse, SourceError, curl_request, validate_https_url
+
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 NAMES = ("aihot", "github", "arxiv")
 SUFFIX = {"aihot": "aihot-raw.json", "github": "github-raw.json", "arxiv": "arxiv-raw.xml"}
 HOST_GROUPS = ({"aihot.news", "aihot.virxact.com"}, {"api.github.com"}, {"export.arxiv.org"})
-TRANSIENT = {"transport", "rate_limit", "server"}
+TRANSIENT = {"transport", "rate_limit", "server", "empty"}
+MAX_SOURCE_ATTEMPTS = 32
+MIN_RETRY_SECONDS = 900
 
 
 def utc_now():
@@ -51,7 +61,7 @@ def digest(body):
     return hashlib.sha256(body).hexdigest()
 
 
-def atomic_write(path, body):
+def atomic_write(path, body, mode=None):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix="." + path.name, delete=False) as stream:
@@ -60,6 +70,8 @@ def atomic_write(path, body):
             stream.write(body)
             stream.flush()
             os.fsync(stream.fileno())
+            if mode is not None:
+                tmp.chmod(mode)
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise
@@ -80,36 +92,16 @@ def read_json(path, default=None):
         return default
 
 
-class SourceError(Exception):
-    def __init__(self, kind, message, status=0, retry_after=None):
-        super().__init__(message)
-        self.kind = kind
-        self.status = status
-        self.retry_after = retry_after
-
-
-class HttpResponse:
-    def __init__(self, status, headers, body, url):
-        self.status = status
-        self.headers = {str(k).lower(): str(v) for k, v in headers.items()}
-        self.body = body
-        self.url = url
-        self.request_url = url
-
-
 def checked_url(url, group=None):
-    parsed = urlsplit(url)
-    try:
-        port = parsed.port
-    except ValueError as exc:
-        raise SourceError("redirect", "invalid redirect port") from exc
-    if parsed.scheme != "https" or parsed.username or parsed.password or port not in (None, 443):
-        raise SourceError("redirect", "only credential-free HTTPS source addresses are allowed")
+    parsed = validate_https_url(
+        url,
+        allowed_hosts=set().union(*HOST_GROUPS),
+        forbidden_substrings=("/api/public/",),
+        label="source",
+    )
     matched = next((g for g in HOST_GROUPS if parsed.hostname in g), None)
     if not matched or (group is not None and parsed.hostname not in group):
         raise SourceError("redirect", "source or redirect host is not trusted")
-    if "/api/public/" in parsed.path:
-        raise SourceError("contract", "AIhot /api/public is retired; migrate to /api/v1")
     if parsed.hostname in HOST_GROUPS[0] and not parsed.path.startswith("/api/v1/"):
         raise SourceError("redirect", "AIhot redirect is outside the v1 API")
     return matched
@@ -118,34 +110,7 @@ def checked_url(url, group=None):
 def curl_transport(url, headers):
     # Disable default curl config first so it cannot enable automatic redirects.
     # Deliberately no -L: every redirect must pass checked_url BEFORE sending.
-    with tempfile.TemporaryDirectory(prefix="cortexops-http-") as name:
-        folder = Path(name)
-        args = ["curl", "--disable", "--compressed", "-4", "-sS", "--connect-timeout", "15", "--max-time", "60",
-                "-D", str(folder / "headers"), "-o", str(folder / "body"), "-w", "%{http_code}"]
-        # Headers use a private config file, keeping an existing optional token
-        # out of the subprocess argument list and diagnostic text.
-        header_config = folder / "request.conf"
-        for key, value in headers.items():
-            if "\r" in key + value or "\n" in key + value:
-                raise SourceError("contract", "invalid request header")
-        header_config.write_text("".join("header = " + json.dumps(k + ": " + v) + "\n" for k, v in headers.items()))
-        header_config.chmod(0o600)
-        args += ["--config", str(header_config), url]
-        result = subprocess.run(args, capture_output=True, text=True)
-        if result.returncode:
-            raise SourceError("transport", f"curl transport failure (exit {result.returncode})")
-        try:
-            status = int(result.stdout)
-        except ValueError as exc:
-            raise SourceError("transport", "curl did not return an HTTP status") from exc
-        response_headers = {}
-        for line in (folder / "headers").read_text(errors="replace").splitlines():
-            if line.upper().startswith("HTTP/"):
-                response_headers = {}
-            elif ":" in line:
-                key, value = line.split(":", 1)
-                response_headers[key.lower().strip()] = value.strip()
-        return HttpResponse(status, response_headers, (folder / "body").read_bytes(), url)
+    return curl_request(url, headers=headers, method="GET", connect_timeout=15, max_time=60, temp_prefix="cortexops-http-")
 
 
 def retry_seconds(value):
@@ -382,6 +347,25 @@ def validate_source(name, path, date=None):
     return validate_raw(name, path.read_bytes(), date or path.name[:10])
 
 
+def automatic_retry_state(state, date):
+    """Bound failed rounds, including legacy blocked/empty manifests."""
+    if state["status"] == "ok" or state.get("error_kind") not in TRANSIENT:
+        return state
+    reason = None
+    if state.get("attempts", 0) >= MAX_SOURCE_ATTEMPTS:
+        reason = f"automatic retry limit reached ({MAX_SOURCE_ATTEMPTS})"
+    elif parse_date(date) < utc_now().astimezone(SHANGHAI).date():
+        reason = "automatic retry date expired"
+    if reason:
+        error = state.get("error") or state["error_kind"]
+        if not error.startswith(reason):
+            error = f"{reason}: {error}"
+        state.update(status="blocked", next_retry_at=None, error=error)
+    elif state["status"] == "blocked" and state["error_kind"] == "empty":
+        state["status"] = "retry_wait"
+    return state
+
+
 def inspect_sources(data_root, date):
     parse_date(date)
     active = Path(data_root) / "state/daily/active"
@@ -397,7 +381,7 @@ def inspect_sources(data_root, date):
                  "attempts": old.get("attempts", 0), "next_retry_at": old.get("next_retry_at"), "error": old.get("error"),
                  "error_kind": old.get("error_kind"), "reused": False}
         if not path.is_file():
-            result[name] = state
+            result[name] = automatic_retry_state(state, date)
             continue
         try:
             body = path.read_bytes()
@@ -424,7 +408,7 @@ def inspect_sources(data_root, date):
                          fetched_at=old.get("fetched_at") or (raw.get("fetched_at") if name in ("aihot", "github") else None) or manifest.get("prefetch_at"))
         except (SourceError, ValueError, TypeError) as exc:
             state.update(error=str(exc), error_kind=getattr(exc, "kind", "content"))
-        result[name] = state
+        result[name] = automatic_retry_state(state, date)
     return result
 
 
@@ -771,11 +755,13 @@ def prefetch(data_root, date, historical=None, client=None, code_root=None, forc
                          error_kind=None, next_retry_at=None, fetched_at=timestamp(), fetch_mode=mode)
         except (SourceError, ValueError, TypeError, OSError) as exc:
             kind = getattr(exc, "kind", "content")
-            delay = getattr(exc, "retry_after", None) or min(14400, 60 * 2 ** min(state["attempts"] - 1, 8))
+            delay = max(MIN_RETRY_SECONDS, getattr(exc, "retry_after", None) or 0,
+                        min(14400, 60 * 2 ** min(state["attempts"] - 1, 8)))
             retry = kind in TRANSIENT
             state.update(status="retry_wait" if retry else "blocked", http_code=getattr(exc, "status", 0),
                          error=str(exc), error_kind=kind,
                          next_retry_at=timestamp(utc_now() + timedelta(seconds=delay)) if retry else None)
+            automatic_retry_state(state, date)
     if sources["aihot"]["status"] == "ok":
         raw = json_body((active / f"{date}-aihot-raw.json").read_bytes())
         write_json(active / f"{date}-aihot-items.json", {"date": date, "raw_sha256": sources["aihot"]["sha256"],
