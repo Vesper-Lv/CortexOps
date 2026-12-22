@@ -1,11 +1,28 @@
 import { prisma } from "@/server/db";
-import type { FivePartSection, PracticeOption } from "@/server/importers/dailyReportParser";
+import type { FivePartSection } from "@/server/importers/dailyReportParser";
+import { parseSignalRaw, pickSummary } from "@/server/signalRaw";
+
+export type DailyReportSignalItem = {
+  id: string;
+  title: string | null;
+  originalUrl: string | null;
+  sourceUrl: string | null;
+  finalPool: string | null;
+  suggestedPool: string | null;
+  humanStatus: string | null;
+  displaySummary: string;
+  reason: string | null;
+  metadataPending: boolean;
+  sourceStatus: string;
+  sourceReason: string | undefined;
+  sourceCheckedAt: string | undefined;
+  historicalLimitation: string | undefined;
+};
 
 export type DailyReportListItem = {
   date: string;
   sourceFile: string;
   sectionCount: number;
-  practiceCount: number;
 };
 
 export type ArchiveReportListItem = {
@@ -23,7 +40,6 @@ export type ReportDetail =
       date: string;
       sourceFile: string;
       fivePart: FivePartSection[];
-      practices: PracticeOption[];
     }
   | {
       kind: "archive";
@@ -40,14 +56,12 @@ export async function listDailyReports(): Promise<DailyReportListItem[]> {
   const rows = await prisma.dailyReport.findMany({ orderBy: { date: "desc" } });
   return rows.map((r) => {
     const fivePart = JSON.parse(r.fivePartJson) as FivePartSection[];
-    const practices = JSON.parse(r.practicesJson) as PracticeOption[];
     return {
       date: r.date,
       sourceFile: r.sourceFile,
       sectionCount: Array.isArray(fivePart)
         ? fivePart.filter((s) => typeof s?.content === "string" && s.content.trim().length > 0).length
         : 0,
-      practiceCount: Array.isArray(practices) ? practices.length : 0
     };
   });
 }
@@ -67,6 +81,45 @@ export async function listArchiveReports(reportType?: string): Promise<ArchiveRe
   }));
 }
 
+export async function listDailyReportSignals(date: string): Promise<DailyReportSignalItem[]> {
+  const rows = await prisma.signal.findMany({
+    where: { stream: "daily", date },
+    orderBy: { sourceLine: "asc" },
+    select: {
+      id: true,
+      title: true,
+      originalUrl: true,
+      sourceUrl: true,
+      aihotSummary: true,
+      reason: true,
+      rawJson: true,
+      finalPool: true,
+      suggestedPool: true,
+      humanStatus: true
+    }
+  });
+  return rows.map(({ rawJson, aihotSummary, reason, ...signal }) => {
+    let rawJsonValid = true;
+    try {
+      JSON.parse(rawJson);
+    } catch {
+      rawJsonValid = false;
+    }
+    const raw = parseSignalRaw(rawJson);
+    const metadataPending = !rawJsonValid || raw.metadataStatus === "pending" || raw.summaryStatus === "pending_metadata";
+    return {
+      ...signal,
+      displaySummary: metadataPending ? "" : pickSummary(raw, aihotSummary, null),
+      reason,
+      metadataPending,
+      sourceStatus: raw.sourceStatus ?? "unverified",
+      sourceReason: raw.sourceReason,
+      sourceCheckedAt: raw.sourceCheckedAt,
+      historicalLimitation: raw.historicalLimitation
+    };
+  });
+}
+
 export async function getDailyReportDetail(date: string): Promise<ReportDetail | null> {
   const row = await prisma.dailyReport.findUnique({ where: { date } });
   if (!row) return null;
@@ -75,12 +128,33 @@ export async function getDailyReportDetail(date: string): Promise<ReportDetail |
     date: row.date,
     sourceFile: row.sourceFile,
     fivePart: JSON.parse(row.fivePartJson) as FivePartSection[],
-    practices: JSON.parse(row.practicesJson) as PracticeOption[]
   };
 }
 
 export async function getArchiveReportDetail(id: string): Promise<ReportDetail | null> {
   const row = await prisma.archiveReport.findUnique({ where: { id } });
+  if (!row) return null;
+  return {
+    kind: "archive",
+    id: row.id,
+    reportType: row.reportType,
+    title: row.title,
+    periodStart: row.periodStart,
+    periodEnd: row.periodEnd,
+    rawMarkdown: row.rawMarkdown,
+    sourceFile: row.sourceFile
+  };
+}
+
+export async function getPaperRadarForPeriod(periodEnd: string | null): Promise<ReportDetail | null> {
+  if (!periodEnd) return getLatestArchiveReport("paper_radar");
+  const row = await prisma.archiveReport.findFirst({
+    where: {
+      reportType: "paper_radar",
+      OR: [{ periodStart: periodEnd }, { sourceFile: { contains: `${periodEnd}-paper-radar.md` } }]
+    },
+    orderBy: { periodStart: "desc" }
+  });
   if (!row) return null;
   return {
     kind: "archive",
